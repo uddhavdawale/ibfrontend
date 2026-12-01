@@ -34,8 +34,10 @@ const SalesLedgerPage = ({ onBackToDashboard }) => {
   const [error, setError] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
   const [productPerformance, setProductPerformance] = useState([]);
-  const [productPerformanceLoading, setProductPerformanceLoading] = useState(true);
+  const [productPerformanceLoading, setProductPerformanceLoading] = useState(false);
   const [productPerformanceError, setProductPerformanceError] = useState('');
+  const [productPerformanceLoaded, setProductPerformanceLoaded] = useState(false);
+  const [activeView, setActiveView] = useState('sales');
   const [productView, setProductView] = useState('top');
   const [productSearch, setProductSearch] = useState('');
 
@@ -79,13 +81,17 @@ const SalesLedgerPage = ({ onBackToDashboard }) => {
   }, [billType, currentPage, debouncedSearch, from, paymentStatus, refreshKey, search, to]);
 
   useEffect(() => {
+    if (activeView !== 'insights' || productPerformanceLoaded) return undefined;
     let active = true;
     const controller = new AbortController();
     setProductPerformanceLoading(true);
     setProductPerformanceError('');
     fetchProductPerformance(controller.signal)
       .then((items) => {
-        if (active) setProductPerformance(items);
+        if (active) {
+          setProductPerformance(items);
+          setProductPerformanceLoaded(true);
+        }
       })
       .catch((loadError) => {
         if (!active || loadError.name === 'AbortError') return;
@@ -96,7 +102,7 @@ const SalesLedgerPage = ({ onBackToDashboard }) => {
         if (active) setProductPerformanceLoading(false);
       });
     return () => { active = false; controller.abort(); };
-  }, [refreshKey]);
+  }, [activeView, productPerformanceLoaded, refreshKey]);
 
   const backToDashboard = () => onBackToDashboard ? onBackToDashboard() : navigate('/dashboard');
   const resetPage = () => setCurrentPage(0);
@@ -125,18 +131,55 @@ const SalesLedgerPage = ({ onBackToDashboard }) => {
           <button type="button" className="ledger-button secondary" onClick={backToDashboard}>← Back to dashboard</button>
           <div className="ledger-header-copy"><p className="ledger-eyebrow">Sales report</p><h1>Sales ledger</h1><p>Review GST and non-GST invoice balances for this store.</p></div>
         </div>
-        <button type="button" className="ledger-button secondary" onClick={() => setRefreshKey((value) => value + 1)} disabled={loading}>Refresh</button>
+        <button type="button" className="ledger-button secondary" onClick={() => {
+          setProductPerformanceLoaded(false);
+          setRefreshKey((value) => value + 1);
+        }} disabled={loading || productPerformanceLoading}>Refresh</button>
       </header>
 
-      {error && <div className="ledger-message" role="alert">{error}</div>}
-      {loading && <div className="ledger-message" role="status">Loading sales ledger…</div>}
-      <section className="ledger-summary" aria-label="Ledger summary">
-        <article className="ledger-summary-card"><span>Total sales</span><strong>{formatMoney(summary.salesTotal)}</strong><small>{summary.invoiceCount} invoices</small></article>
-        <article className="ledger-summary-card"><span>Paid</span><strong>{formatMoney(summary.paidTotal)}</strong><small>Matching filtered invoices</small></article>
-        <article className="ledger-summary-card due"><span>Due</span><strong>{formatMoney(summary.dueTotal)}</strong><small>{summary.cancelledCount} cancelled</small></article>
-      </section>
+      <nav className="sales-ledger-tabs" role="tablist" aria-label="Sales ledger views">
+        <button
+          type="button"
+          role="tab"
+          id="sales-ledger-tab"
+          aria-selected={activeView === 'sales'}
+          aria-controls="sales-ledger-panel"
+          className={activeView === 'sales' ? 'active' : ''}
+          onClick={() => setActiveView('sales')}
+        >
+          Sales Ledger
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="product-insights-tab"
+          aria-selected={activeView === 'insights'}
+          aria-controls="product-insights-panel"
+          className={activeView === 'insights' ? 'active' : ''}
+          onClick={() => {
+            setActiveView('insights');
+            setProductPerformanceLoaded(false);
+            setProductPerformanceLoading(true);
+            setProductPerformanceError('');
+          }}
+        >
+          Product Insights
+        </button>
+      </nav>
 
-      <section className="sales-product-performance" aria-labelledby="product-performance-heading">
+      {error && activeView === 'sales' && <div className="ledger-message" role="alert">{error}</div>}
+      {activeView === 'sales' && (
+        <div id="sales-ledger-panel" role="tabpanel" aria-labelledby="sales-ledger-tab">
+          {loading && <div className="ledger-message" role="status">Loading sales ledger…</div>}
+          <section className="ledger-summary" aria-label="Ledger summary">
+            <article className="ledger-summary-card"><span>Total sales</span><strong>{formatMoney(summary.salesTotal)}</strong><small>{summary.invoiceCount} invoices</small></article>
+            <article className="ledger-summary-card"><span>Paid</span><strong>{formatMoney(summary.paidTotal)}</strong><small>Matching filtered invoices</small></article>
+            <article className="ledger-summary-card due"><span>Due</span><strong>{formatMoney(summary.dueTotal)}</strong><small>{summary.cancelledCount} cancelled</small></article>
+          </section>
+        </div>
+      )}
+
+      {activeView === 'insights' && <section id="product-insights-panel" role="tabpanel" aria-labelledby="product-insights-tab" className="sales-product-performance">
         <div className="sales-product-performance-header">
           <div>
             <p className="ledger-eyebrow">Product insights</p>
@@ -180,9 +223,9 @@ const SalesLedgerPage = ({ onBackToDashboard }) => {
             )}
           </div>
         )}
-      </section>
+      </section>}
 
-      <section className="ledger-panel">
+      {activeView === 'sales' && <section className="ledger-panel">
         <div className="ledger-toolbar">
           <label><span>Search</span><input value={search} onChange={(event) => { setSearch(event.target.value); resetPage(); }} placeholder="Invoice, customer or phone" /></label>
           <label><span>Bill type</span><select value={billType} onChange={(event) => { setBillType(event.target.value); resetPage(); }}><option value="">All types</option><option value="GST">GST</option><option value="NON_GST">Non-GST</option></select></label>
@@ -221,7 +264,7 @@ const SalesLedgerPage = ({ onBackToDashboard }) => {
             <button type="button" className="ledger-button secondary" onClick={() => setCurrentPage((value) => Math.min(value + 1, page.totalPages - 1))} disabled={loading || page.totalPages === 0 || page.number >= page.totalPages - 1}>Next</button>
           </div>
         </nav>
-      </section>
+      </section>}
     </div>
   );
 };

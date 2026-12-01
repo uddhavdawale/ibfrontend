@@ -115,8 +115,37 @@
 
 .header-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
+}
+
+.login-home-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--shell-line);
+  border-radius: 10px;
+  color: var(--shell-text);
+  font-size: 0.84rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.login-home-link:hover {
+  border-color: rgba(45, 212, 191, 0.55);
+}
+
+.login-home-link:focus-visible,
+.login-shell button:focus-visible,
+.login-shell a:focus-visible {
+  outline: 3px solid #2dd4bf;
+  outline-offset: 3px;
+}
+
+.login-shell.theme-light .beta-pill {
+  color: #065f46;
 }
 
 .login-theme-switcher {
@@ -174,6 +203,45 @@
 
 .login-visual .feature-list {
   margin-top: 22px;
+}
+
+.login-ai-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 540px;
+  margin-top: 18px;
+  padding: 12px 14px;
+  border: 1px solid rgba(45, 212, 191, 0.3);
+  border-radius: 14px;
+  background: rgba(45, 212, 191, 0.08);
+}
+
+.login-ai-note > span {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  border-radius: 10px;
+  background: rgba(45, 212, 191, 0.15);
+  color: #5eead4;
+  font-size: 1.15rem;
+}
+
+.login-ai-note strong,
+.login-ai-note small {
+  display: block;
+}
+
+.login-ai-note strong {
+  font-size: 0.88rem;
+}
+
+.login-ai-note small {
+  margin-top: 4px;
+  color: var(--shell-soft);
+  font-size: 0.78rem;
 }
 
 .visual-stats {
@@ -294,6 +362,17 @@
   font-size: 1rem;
 }
 
+.login-context-note {
+  margin: -8px 0 20px;
+  padding: 11px 13px;
+  border: 1px solid var(--card-line);
+  border-radius: 12px;
+  background: rgba(37, 99, 235, 0.045);
+  color: var(--card-soft);
+  font-size: 0.82rem;
+  line-height: 1.55;
+}
+
 .error-message {
   background: rgba(254, 226, 226, 0.9);
   border: 1px solid #fecaca;
@@ -366,9 +445,10 @@
 }
 
 .input-group input:focus {
-  outline: none;
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
   border-color: #2563eb;
-  background: white;
+  background: var(--input-bg);
   box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.1);
 }
 

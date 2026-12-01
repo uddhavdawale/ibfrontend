@@ -349,6 +349,35 @@
   background: var(--ledger-surface);
 }
 
+.sales-ledger-tabs {
+  display: flex;
+  gap: 8px;
+  max-width: 1440px;
+  margin: 0 auto 16px;
+  padding: 8px;
+  border: 1px solid var(--ledger-border);
+  border-radius: 14px;
+  background: var(--ledger-surface);
+}
+
+.sales-ledger-tabs button {
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ledger-muted);
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.sales-ledger-tabs button.active {
+  border-color: var(--ledger-primary);
+  background: var(--ledger-primary);
+  color: var(--ledger-primary-text);
+}
+
 .sales-product-performance {
   max-width: 1440px;
   margin: 0 auto 20px;
@@ -524,6 +553,15 @@
 
   .ledger-header-actions .ledger-button {
     flex: 1;
+  }
+
+  .sales-ledger-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sales-ledger-tabs button {
+    padding: 8px;
   }
 
   .sales-product-performance-header {

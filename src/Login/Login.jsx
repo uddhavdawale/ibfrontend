@@ -340,6 +340,7 @@ const handleSubmit = async (e) => {
             <span>{APP_CONFIG.appName}</span>
           </div>
           <div className="header-actions">
+            <Link to="/" className="login-home-link">Back to home</Link>
             <div className="login-theme-switcher" aria-label="Theme selector">
               {themeOptions.map((option) => (
                 <button
@@ -356,15 +357,24 @@ const handleSubmit = async (e) => {
           </div>
         </div>
 
-        <h1>Run your shop from one connected workspace.</h1>
+        <h1>One workspace for your retail team.</h1>
         <p>
-          Keep stock, sales, customer balances, and business reports together with {APP_CONFIG.appName}.
+          Keep organizations, shops, team access, products, sales, and customer balances organized with {APP_CONFIG.appName}.
         </p>
 
         <div className="feature-list">
-          <div>Product & stock management</div>
+          <div>Multi-tenant organization and store support</div>
+          <div>Multiple staff users with role-based access</div>
+          <div>Sales, customer, and inventory ledgers</div>
           <div>GST and non-GST billing</div>
-          <div>Customer dues and reports</div>
+          <div>WhatsApp Cloud API integration</div>
+        </div>
+        <div className="login-ai-note">
+          <span aria-hidden="true">✦</span>
+          <div>
+            <strong>AI Buddy development is in progress</strong>
+            <small>AI features are not enabled in the app yet.</small>
+          </div>
         </div>
         <ProductTour compact />
       </div>
@@ -378,12 +388,18 @@ const handleSubmit = async (e) => {
           <h1>{recoveryMode === 'login' ? 'Welcome back' : recoveryMode === 'forgot' ? 'Forgot password?' : 'Reset your password'}</h1>
           <p>
             {recoveryMode === 'login'
-              ? "Sign in to manage your shop's stock, sales, and customers."
+              ? `Sign in to continue to the shop and role assigned to your ${APP_CONFIG.appName} account.`
               : recoveryMode === 'forgot'
                 ? 'Enter your account email and we will send reset instructions if it matches an account.'
                 : 'Choose a new password to secure your account.'}
           </p>
         </div>
+
+        {recoveryMode === 'login' && (
+          <p className="login-context-note">
+            Your authorized store or organization context is resolved after sign-in. You do not need to enter a tenant or shop ID.
+          </p>
+        )}
 
         {error && (
           <div className="error-message" role="alert">
