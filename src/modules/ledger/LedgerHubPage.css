@@ -1,5 +1,6 @@
 .ledger-hub {
   min-width: 0;
+  padding-top: var(--workspace-page-top-gap);
 }
 
 .ledger-hub-tabs {

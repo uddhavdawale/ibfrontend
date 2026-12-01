@@ -1,7 +1,7 @@
 .store-users-page {
   min-height: 100vh;
   background: linear-gradient(180deg, #f5f8ff 0%, #edf4ff 100%);
-  padding: 24px;
+  padding: var(--workspace-page-top-gap) 24px 24px;
 }
 
 .store-users-card {

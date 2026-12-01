@@ -1,6 +1,6 @@
 .customer-page {
   max-width: 1200px;
-  margin: 20px auto;
+  margin: var(--workspace-page-top-gap) auto 20px;
   padding: 0 20px 28px;
   color: #0f172a;
 }

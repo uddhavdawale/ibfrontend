@@ -1,7 +1,7 @@
 .users-roles-page {
   min-height: 100vh;
   background: linear-gradient(180deg, #f6f9ff 0%, #edf3ff 100%);
-  padding: 24px;
+  padding: var(--workspace-page-top-gap) 24px 24px;
 }
 
 .users-roles-card {

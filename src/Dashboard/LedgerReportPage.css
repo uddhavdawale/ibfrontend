@@ -9,7 +9,7 @@
   --ledger-primary: #2563eb;
   --ledger-primary-text: #fff;
   min-height: 100vh;
-  padding: clamp(16px, 3vw, 32px);
+  padding: var(--workspace-page-top-gap) clamp(16px, 3vw, 32px) clamp(16px, 3vw, 32px);
   color: var(--ledger-text);
   background: var(--ledger-bg);
   font-family: 'Segoe UI', Roboto, sans-serif;

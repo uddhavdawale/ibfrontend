@@ -1,4 +1,4 @@
-.gst-dashboard { max-width: 1400px; min-width: 0; margin: 0 auto; padding: 20px; font-family: 'Segoe UI', sans-serif; }
+.gst-dashboard { max-width: 1400px; min-width: 0; margin: 0 auto; padding: var(--workspace-page-top-gap) 20px 20px; font-family: 'Segoe UI', sans-serif; }
 .gst-dashboard > header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 30px; }
 .gst-dashboard .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 20px; margin-bottom: 30px; }
 .gst-dashboard .stat-card { min-width: 0; background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.1); text-align: center; }
