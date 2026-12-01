@@ -1,0 +1,40 @@
+.ledger-hub {
+  min-width: 0;
+}
+
+.ledger-hub-tabs {
+  display: flex;
+  gap: 8px;
+  max-width: 1440px;
+  margin: 0 auto 12px;
+  padding: 8px;
+  border: 1px solid var(--ledger-border, #e2e8f0);
+  border-radius: 14px;
+  background: var(--ledger-surface, #fff);
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.04);
+}
+
+.ledger-hub-tabs button {
+  min-height: 42px;
+  padding: 9px 14px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ledger-muted, #64748b);
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.ledger-hub-tabs button.active {
+  border-color: var(--ledger-primary, #2563eb);
+  background: var(--ledger-primary, #2563eb);
+  color: var(--ledger-primary-text, #fff);
+}
+
+@media (max-width: 540px) {
+  .ledger-hub-tabs {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+}

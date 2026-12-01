@@ -11,7 +11,7 @@ import SignupPage from './Login/SignupPage.jsx';
 import ContactPage from './Contact/ContactPage.jsx';
 import SellPage from './sell/SellPage.jsx';
 const PaymentCollectionPage = lazy(() => import('./Payments/PaymentCollectionPage.jsx'));
-const LedgerReportPage = lazy(() => import('./Dashboard/LedgerReportPage.jsx'));
+const LedgerHubPage = lazy(() => import('./modules/ledger/LedgerHubPage.jsx'));
 const InventoryReportPage = lazy(() => import('./Inventory/InventoryReport.jsx'));
 const AdminHsnTaxRatesPage = lazy(() => import('./Admin/AdminHsnTaxRatesPage.jsx'));
 import MfaScreen from './auth/mfa/MfaScreen.jsx';
@@ -379,7 +379,10 @@ const AppRoutes = () => {
       <Route path="/dashboard" element={isAuthenticated ? (canAccessAdminPanel(role) ? <Navigate to="/admin/dashboard" replace /> : isCashSeller ? <Suspense fallback={<div className="loading-screen" role="status">Loading cash collections…</div>}><PaymentCollectionPage /></Suspense> : <Dashboard username={user?.name || ''} onLogout={logoutUser} />) : <Navigate to="/login" replace />} />
       <Route path="/profile" element={isAuthenticated ? <ProfilePage username={user?.name || ''} onLogout={logoutUser} /> : <Navigate to="/login" replace />} />
       <Route path="/billing" element={isAuthenticated ? (canOpenBilling ? <BillingPage /> : <Navigate to="/access-denied" state={{ from: '/billing', role }} replace />) : <Navigate to="/login" replace />} />
-      <Route path="/ledger" element={isAuthenticated ? (canOpenBilling ? <Suspense fallback={<div className="loading-screen" role="status">Loading customer ledger…</div>}><LedgerReportPage /></Suspense> : <Navigate to="/access-denied" state={{ from: '/ledger', role }} replace />) : <Navigate to="/login" replace />} />
+      <Route path="/ledger" element={isAuthenticated ? ((canOpenBilling || canOpenInventory) ? <Suspense fallback={<div className="loading-screen" role="status">Loading ledgers…</div>}><LedgerHubPage allowedViews={[
+        ...(canOpenBilling ? ['sales', 'customer'] : []),
+        ...(canOpenInventory ? ['inventory'] : []),
+      ]} /></Suspense> : <Navigate to="/access-denied" state={{ from: '/ledger', role }} replace />) : <Navigate to="/login" replace />} />
       <Route path="/inventory/report" element={isAuthenticated ? (canOpenInventory ? <Suspense fallback={<div className="loading-screen" role="status">Loading inventory report…</div>}><InventoryReportPage /></Suspense> : <Navigate to="/access-denied" state={{ from: '/inventory/report', role }} replace />) : <Navigate to="/login" replace />} />
       <Route path="/inventory" element={isAuthenticated ? (canOpenInventory ? <InventoryPage /> : <Navigate to="/access-denied" state={{ from: '/inventory', role }} replace />) : <Navigate to="/login" replace />} />
       <Route path="/signup" element={<SignupPage />} />
