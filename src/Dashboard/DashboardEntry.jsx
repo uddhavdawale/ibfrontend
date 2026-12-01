@@ -10,7 +10,7 @@ import BillingPage from '../Billing/BillingPage';
 import { useConfig } from '../hooks/useConfig';
 import SellPage from '../sell/SellPage';
 const PaymentCollectionPage = lazy(() => import('../Payments/PaymentCollectionPage.jsx'));
-const LedgerReportPage = lazy(() => import('./LedgerReportPage.jsx'));
+const LedgerHubPage = lazy(() => import('../modules/ledger/LedgerHubPage.jsx'));
 import AuditPage from '../Audit/AuditPage';
 import PendingPaymentsCard from './PendingPaymentsCard';
 import LowStockCard from './LowStockCard';
@@ -268,7 +268,7 @@ function Dashboard({ username, onLogout }) {
       return;
     }
 
-    if (hasInventoryOnlyScope && activeTab !== 'inventory') {
+    if (hasInventoryOnlyScope && !['inventory', 'ledger'].includes(activeTab)) {
       setActiveTab('inventory');
       return;
     }
@@ -277,7 +277,9 @@ function Dashboard({ username, onLogout }) {
     if (activeTab === 'billing' && !canShowBillingTab) setActiveTab(canShowDashboardTab ? 'dashboard' : 'inventory');
     if (activeTab === 'sell' && !canShowSellTab) setActiveTab(canShowDashboardTab ? 'dashboard' : 'billing');
     if (activeTab === 'payments' && !canShowPaymentReportTab) setActiveTab(canShowDashboardTab ? 'dashboard' : 'billing');
-    if (activeTab === 'ledger' && !canShowBillingTab) setActiveTab(canShowDashboardTab ? 'dashboard' : 'billing');
+    if (activeTab === 'ledger' && !canShowBillingTab && !canShowInventoryTab) {
+      setActiveTab(canShowDashboardTab ? 'dashboard' : 'billing');
+    }
     if (activeTab === 'audit' && !canShowAuditTab) setActiveTab(canShowDashboardTab ? 'dashboard' : 'billing');
     if (activeTab === 'GSTFilling' && !canShowGstTab) setActiveTab(canShowDashboardTab ? 'dashboard' : (hasInventoryOnlyScope ? 'inventory' : 'billing'));
     if (activeTab === 'dashboard' && !canShowDashboardTab) setActiveTab(hasInventoryOnlyScope ? 'inventory' : 'billing');
@@ -821,11 +823,17 @@ function Dashboard({ username, onLogout }) {
             </Suspense>
           : <div className="chart-card top-sold-card"><div className="top-sold-empty">You do not have access to payment reports.</div></div>;
       case 'ledger':
-        return canShowBillingTab
-          ? <Suspense fallback={<div className="loading-screen" role="status">Loading customer ledger…</div>}>
-              <LedgerReportPage onBackToDashboard={() => setActiveTab('dashboard')} />
+        return (canShowBillingTab || canShowInventoryTab)
+          ? <Suspense fallback={<div className="loading-screen" role="status">Loading ledgers…</div>}>
+              <LedgerHubPage
+                onBackToDashboard={() => setActiveTab('dashboard')}
+                allowedViews={[
+                  ...(canShowBillingTab ? ['sales', 'customer'] : []),
+                  ...(canShowInventoryTab ? ['inventory'] : []),
+                ]}
+              />
             </Suspense>
-          : <div className="chart-card top-sold-card"><div className="top-sold-empty">You do not have access to the customer ledger.</div></div>;
+          : <div className="chart-card top-sold-card"><div className="top-sold-empty">You do not have access to ledgers.</div></div>;
       case 'audit':
         return canShowAuditTab ? <AuditPage /> : <div className="chart-card top-sold-card"><div className="top-sold-empty">You do not have access to audit.</div></div>;
 
@@ -1031,10 +1039,10 @@ function Dashboard({ username, onLogout }) {
               </button>
             )}
 
-            {canShowBillingTab && (
+            {(canShowBillingTab || canShowInventoryTab) && (
               <button className={`nav-item ${activeTab === 'ledger' ? 'active' : ''}`} onClick={() => setActiveTab('ledger')}>
                 <span className="nav-icon">📒</span>
-                <span>Customer Ledger</span>
+                <span>Ledgers</span>
               </button>
             )}
 
