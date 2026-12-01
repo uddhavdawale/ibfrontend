@@ -15,7 +15,7 @@
   --inv-danger: #ef4444;
   --inv-shadow: rgba(15, 23, 42, 0.08);
   min-height: 100vh;
-  padding: 24px;
+  padding: var(--workspace-page-top-gap) 24px 24px;
   max-width: 1400px;
   margin: 0 auto;
   color: var(--inv-text);

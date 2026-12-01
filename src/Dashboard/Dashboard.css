@@ -1445,7 +1445,7 @@ tr.low-stock:hover {
 
 .sidebar {
   flex: 0 0 232px;
-  padding: 24px 16px;
+  padding: 12px 16px 24px;
   background: var(--dash-panel);
   border-right-color: var(--dash-border);
 }
@@ -1474,7 +1474,7 @@ tr.low-stock:hover {
 
 .main-content {
   min-width: 0;
-  padding: clamp(20px, 3vw, 36px);
+  padding: var(--workspace-page-top-gap) clamp(20px, 3vw, 36px) 36px;
 }
 
 .page-header {
@@ -2001,4 +2001,93 @@ tr.low-stock:hover {
   .stat-info h3 {
     overflow-wrap: anywhere;
   }
+}
+
+@media (min-width: 901px) {
+  .dashboard > .top-bar {
+    min-height: 94px;
+    gap: clamp(18px, 1.8vw, 28px);
+    padding: 14px clamp(22px, 2.2vw, 32px);
+  }
+
+  .dashboard > .top-bar > .logo {
+    justify-content: flex-start;
+    gap: 13px;
+    margin-bottom: 0;
+  }
+
+  .dashboard > .top-bar .shop-brand-mark {
+    width: 48px;
+    height: 48px;
+    flex-basis: 48px;
+    border-radius: 13px;
+  }
+
+  .dashboard > .top-bar .shop-brand-name {
+    font-size: 1.05rem;
+  }
+
+  .dashboard > .top-bar .shop-brand-caption {
+    font-size: 0.72rem;
+  }
+
+  .dashboard > .top-bar .top-search input {
+    width: min(600px, 100%);
+    min-height: 50px;
+    padding: 12px 20px;
+    font-size: 1rem;
+  }
+
+  .dashboard > .top-bar .top-actions {
+    gap: 12px;
+  }
+
+  .dashboard > .top-bar .role-badge {
+    min-height: 40px;
+    padding: 8px 13px;
+    font-size: 0.8rem;
+  }
+
+  .dashboard > .top-bar .language-btn,
+  .dashboard > .top-bar .theme-select {
+    min-height: 46px;
+    padding: 10px 13px;
+    font-size: 0.88rem;
+  }
+
+  .dashboard > .top-bar .user-profile {
+    max-height: none;
+    padding: 0;
+    background: transparent;
+  }
+
+  .dashboard > .top-bar .user-profile:hover {
+    background: transparent;
+  }
+
+  .dashboard > .top-bar .profile-trigger {
+    min-height: 46px;
+    gap: 9px;
+    padding: 6px 12px 6px 8px;
+  }
+
+  .dashboard > .top-bar .user-avatar {
+    width: 34px !important;
+    height: 34px !important;
+  }
+
+  .dashboard > .top-bar .username-text {
+    max-width: 140px;
+    font-size: 0.92rem;
+  }
+}
+
+.dashboard > .dashboard-content > .main-content > .inventory-page,
+.dashboard > .dashboard-content > .main-content > .billing-page,
+.dashboard > .dashboard-content > .main-content > .payment-collection-page,
+.dashboard > .dashboard-content > .main-content > .audit-page,
+.dashboard > .dashboard-content > .main-content > .sell-dashboard,
+.dashboard > .dashboard-content > .main-content > .gst-dashboard,
+.dashboard > .dashboard-content > .main-content > .ledger-hub {
+  padding-top: 0;
 }

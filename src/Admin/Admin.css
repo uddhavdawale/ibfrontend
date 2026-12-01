@@ -63,7 +63,7 @@
 .admin-main {
   flex: 1;
   min-width: 0;
-  padding: 28px 28px 40px;
+  padding: var(--workspace-page-top-gap) 28px 40px;
 }
 
 .admin-header {
@@ -579,7 +579,7 @@
 
 @media (max-width: 600px) {
   .admin-main {
-    padding: 20px 14px 28px;
+    padding: var(--workspace-page-top-gap) 14px 28px;
   }
 
   .admin-sidebar {

@@ -500,15 +500,15 @@
   background: linear-gradient(90deg, #2dd4bf, #60a5fa);
 }
 
-.top-bar {
+.workflow-bar.top-bar {
   width: 58%;
 }
 
-.middle-bar {
+.workflow-bar.middle-bar {
   width: 42%;
 }
 
-.short-bar {
+.workflow-bar.short-bar {
   width: 25%;
 }
 
