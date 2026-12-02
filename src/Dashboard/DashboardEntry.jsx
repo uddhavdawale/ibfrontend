@@ -154,7 +154,7 @@ const fetchJsonWithFallback = async (urls = []) => {
   return null;
 };
 
-function Dashboard({ username, onLogout }) {
+function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharmacyProfileLoading = false }) {
   // ALL YOUR EXISTING STATE (UNCHANGED)
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showManageStoreMenu, setShowManageStoreMenu] = useState(false);
@@ -805,9 +805,17 @@ function Dashboard({ username, onLogout }) {
         return <GSTDashboard />; // FULL GST DASHBOARD
         
       case 'inventory':
-        return canShowInventoryTab ? <InventoryPage /> : <div className="chart-card top-sold-card"><div className="top-sold-empty">You do not have access to inventory.</div></div>;
+        return canShowInventoryTab
+          ? pharmacyProfileLoading
+            ? <div className="loading-screen" role="status">Checking store setup…</div>
+            : <InventoryPage pharmacyInventoryEnabled={pharmacyInventoryEnabled} />
+          : <div className="chart-card top-sold-card"><div className="top-sold-empty">You do not have access to inventory.</div></div>;
       case 'billing':
-        return canShowBillingTab ? <BillingPage /> : <div className="chart-card top-sold-card"><div className="top-sold-empty">You do not have access to billing.</div></div>;
+        return canShowBillingTab
+          ? pharmacyProfileLoading
+            ? <div className="loading-screen" role="status">Checking store setup…</div>
+            : <BillingPage pharmacyInventoryEnabled={pharmacyInventoryEnabled} />
+          : <div className="chart-card top-sold-card"><div className="top-sold-empty">You do not have access to billing.</div></div>;
 
       case 'sell':
         return canShowSellTab

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import './BillingPage.css';
 import logger from '../utils/logger';
@@ -159,6 +159,32 @@ const buildReceiptAddress = (customer = {}) => (
     .filter(Boolean)
     .join(', ')
 );
+const formatMedicineDate = (value) => {
+  if (!value) return '';
+  const date = new Date(`${String(value).slice(0, 10)}T00:00:00`);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('en-IN');
+};
+const getInvoiceBatchDetails = (item = {}) => {
+  const pharmacyBatchAllocations = Array.isArray(item.pharmacyBatchAllocations)
+    ? item.pharmacyBatchAllocations
+    : [];
+  const details = pharmacyBatchAllocations.map((allocation) => {
+    const batchNumber = String(
+      allocation.batchNumber
+      || allocation.batch?.batchNumber
+      || (typeof allocation.batch === 'string' ? allocation.batch : '')
+      || ''
+    ).trim();
+    const expiryDate = formatMedicineDate(allocation.expiryDate || allocation.batch?.expiryDate);
+    const quantity = allocation.soldQuantity;
+    return [
+      batchNumber && `Batch ${batchNumber}`,
+      expiryDate && `Exp ${expiryDate}`,
+      Number.isFinite(Number(quantity)) && Number(quantity) > 0 ? `Qty ${quantity}` : '',
+    ].filter(Boolean).join(' · ');
+  }).filter(Boolean);
+  return details.join('; ');
+};
 const normalizeBillingProduct = (product) => {
   const sellingPrice = Number(product.price ?? product.sellingPrice ?? product.salePrice ?? product.unitPrice ?? 0) || 0;
   const mrpValue = Number(product.mrp ?? product.mrpAmount ?? product.maximumRetailPrice ?? product.maxRetailPrice ?? sellingPrice) || 0;
@@ -189,7 +215,7 @@ const normalizeBillingProduct = (product) => {
   };
 };
 
-const parseWhatsAppRequestedItems = (requestText, products) => {
+const parseWhatsAppRequestedItems = (requestText, products, ignoreAggregateStock = false) => {
   const segments = String(requestText || '')
     .split(/[\n,;]+/)
     .map((segment) => segment.trim())
@@ -207,14 +233,18 @@ const parseWhatsAppRequestedItems = (requestText, products) => {
 
     const leadingQuantity = segment.match(/^\s*(\d+(?:\.\d+)?)\s*(?:x\b|\*\s*|kg\b|ltr\b|litre\b|pcs\b|piece\b|pack\b)?/i);
     const trailingQuantity = segment.match(/(?:x|\*)\s*(\d+(?:\.\d+)?)\s*$/i);
-    const quantity = Math.max(1, Math.min(
-      Number(leadingQuantity?.[1] || trailingQuantity?.[1] || 1),
-      Number(product.stock || 1) || 1,
-    ));
+    const requestedQuantity = Number(leadingQuantity?.[1] || trailingQuantity?.[1] || 1);
+    const quantity = ignoreAggregateStock
+      ? Math.max(1, requestedQuantity)
+      : Math.max(1, Math.min(requestedQuantity, Number(product.stock || 1) || 1));
     return [{ ...product, qty: quantity }];
   }).reduce((cart, item) => {
     const existing = cart.find((entry) => String(entry.id) === String(item.id));
-    if (existing) existing.qty = Math.min(existing.qty + item.qty, Number(item.stock || existing.qty) || existing.qty);
+    if (existing) {
+      existing.qty = ignoreAggregateStock
+        ? existing.qty + item.qty
+        : Math.min(existing.qty + item.qty, Number(item.stock || existing.qty) || existing.qty);
+    }
     else cart.push(item);
     return cart;
   }, []);
@@ -300,7 +330,7 @@ const LocationComboBox = ({ id, label, value, options, placeholder, onChange, di
   );
 };
 
-const BillingPage = () => {
+const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const consumedOrderDraftRef = useRef('');
@@ -472,14 +502,16 @@ const BillingPage = () => {
     return () => URL.revokeObjectURL(previewUrl);
   }, [paymentScreenshot]);
   
-  const refreshProducts = async () => {
+  const refreshProducts = useCallback(async () => {
     setProductLoadError('');
     try {
-      const productEndpoints = [
-        API_ENDPOINTS.billingProductsPage(0, 100),
-        API_ENDPOINTS.productsWithSize(100),
-        API_ENDPOINTS.products,
-      ];
+      const productEndpoints = pharmacyInventoryEnabled
+        ? [API_ENDPOINTS.billingProductsPage(0, 100)]
+        : [
+          API_ENDPOINTS.billingProductsPage(0, 100),
+          API_ENDPOINTS.productsWithSize(100),
+          API_ENDPOINTS.products,
+        ];
 
       let data = null;
       let response = null;
@@ -493,7 +525,13 @@ const BillingPage = () => {
 
       if (!data || !response?.ok) throw new Error(`HTTP ${response?.status || 500}`);
 
-      const productList = Array.isArray(data?.content) ? data.content : Array.isArray(data) ? data : [];
+      const productList = Array.isArray(data?.content)
+        ? data.content
+        : Array.isArray(data?.page?.content)
+          ? data.page.content
+          : Array.isArray(data)
+            ? data
+            : [];
       const productsWithGst = productList.map(normalizeBillingProduct);
       setProducts(productsWithGst);
     } catch (error) {
@@ -501,7 +539,7 @@ const BillingPage = () => {
       setProducts([]);
       setProductLoadError('Products and their HSN-based GST rates could not be loaded. Check your connection and retry.');
     }
-  };
+  }, [pharmacyInventoryEnabled]);
 
   // Fetch products
   useEffect(() => {
@@ -542,17 +580,17 @@ const BillingPage = () => {
 
     loadIssuerProfile();
 
-    const initializeBillingData = async () => {
-      try {
-        await refreshProducts();
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-
-    initializeBillingData();
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    refreshProducts().finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [refreshProducts]);
   
   // Filtered products - prioritize the most active / popular items at the top of billing catalog
   const getProductPriority = (product) => {
@@ -692,14 +730,14 @@ const BillingPage = () => {
   // Add to cart
   const addToCart = (product) => {
     if (!isBillingWritable || isScannerTestMode) return;
-    if (product.stock <= 0) {
+    if (!pharmacyInventoryEnabled && product.stock <= 0) {
       alert(`${product.name} - Out of stock!`);
       return;
     }
     const currentCart = cartStateRef.current;
     const existing = currentCart.find(item => item.id === product.id);
     if (existing) {
-      if (existing.qty >= product.stock) {
+      if (!pharmacyInventoryEnabled && existing.qty >= product.stock) {
         alert('Stock limit reached!');
         return;
       }
@@ -864,18 +902,23 @@ const BillingPage = () => {
           (requested.sku && String(product.sku).toLowerCase() === String(requested.sku).toLowerCase())
           || String(product.name).toLowerCase() === String(requested.name).toLowerCase()
         ));
-        if (!matched || Number(matched.stock || 0) <= 0) return [];
-        return [{ ...matched, qty: Math.min(Number(requested.qty || 1), Number(matched.stock || 1)) }];
+        if (!matched || (!pharmacyInventoryEnabled && Number(matched.stock || 0) <= 0)) return [];
+        return [{
+          ...matched,
+          qty: pharmacyInventoryEnabled
+            ? Math.max(1, Number(requested.qty || 1))
+            : Math.min(Number(requested.qty || 1), Number(matched.stock || 1)),
+        }];
       });
     } else {
-      matchedItems = parseWhatsAppRequestedItems(orderDraft.requestText, products);
+      matchedItems = parseWhatsAppRequestedItems(orderDraft.requestText, products, pharmacyInventoryEnabled);
     }
 
     setCartWithRef(matchedItems);
     setCartNotice(matchedItems.length
       ? `${matchedItems.length} WhatsApp/repeat order item${matchedItems.length === 1 ? '' : 's'} loaded`
       : 'Order loaded; select matching products from the catalog');
-  }, [location.state, products, isBillingWritable]);
+  }, [location.state, products, isBillingWritable, pharmacyInventoryEnabled]);
   
   // Update quantity
   const updateQty = (id, qty) => {
@@ -885,7 +928,7 @@ const BillingPage = () => {
       return;
     }
     const productStock = products.find(p => p.id === id)?.stock || 0;
-    if (qty > productStock) {
+    if (!pharmacyInventoryEnabled && qty > productStock) {
       alert('Stock exceeded!');
       return;
     }
@@ -1207,13 +1250,15 @@ const BillingPage = () => {
       const igstValue = isNonGst ? 0 : Number(item.igstAmount ?? item.igst ?? (taxComponentType === 'IGST' ? gstValue : 0));
       const total = taxableAmount + gstValue;
       const safeItemName = escapeHtml(item.name || '-');
+      const batchDetails = pharmacyInventoryEnabled ? getInvoiceBatchDetails(item) : '';
+      const safeBatchDetails = escapeHtml(batchDetails);
       const safeHsn = escapeHtml(item.hsn || '9999');
       const safeQuantity = escapeHtml(item.qty);
       if (isNonGst) {
         return `
           <tr>
             <td>${index + 1}</td>
-            <td>${safeItemName}</td>
+            <td>${safeItemName}${safeBatchDetails ? `<br><small>${safeBatchDetails}</small>` : ''}</td>
             <td>${safeQuantity}</td>
             <td>₹${enteredUnitPrice.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
             <td>₹${taxableAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
@@ -1228,7 +1273,7 @@ const BillingPage = () => {
       return `
         <tr>
           <td>${index + 1}</td>
-          <td>${safeItemName}</td>
+          <td>${safeItemName}${safeBatchDetails ? `<br><small>${safeBatchDetails}</small>` : ''}</td>
           <td>${safeHsn}</td>
           <td>${safeQuantity}</td>
           <td>₹${enteredUnitPrice.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
@@ -1912,6 +1957,28 @@ const BillingPage = () => {
       const serverItems = Array.isArray(savedInvoice?.items)
         ? savedInvoice.items
         : Array.isArray(result?.items) ? result.items : [];
+      const serverPharmacyBatchAllocations = Array.isArray(savedInvoice?.pharmacyBatchAllocations)
+        ? savedInvoice.pharmacyBatchAllocations
+        : Array.isArray(result?.pharmacyBatchAllocations)
+          ? result.pharmacyBatchAllocations
+          : Array.isArray(result?.data?.pharmacyBatchAllocations)
+            ? result.data.pharmacyBatchAllocations
+            : [];
+      const getItemPharmacyAllocations = (serverItem, cartItem) => {
+        const directAllocations = serverItem?.pharmacyBatchAllocations;
+        if (Array.isArray(directAllocations) && directAllocations.length > 0) return directAllocations;
+        return serverPharmacyBatchAllocations.filter((allocation) => {
+          const allocationProductId = allocation.productId ?? allocation.product?.id;
+          if (allocationProductId !== undefined && allocationProductId !== null) {
+            return String(allocationProductId) === String(cartItem.id);
+          }
+          const allocationProductName = allocation.productName ?? allocation.product?.name;
+          if (allocationProductName) {
+            return String(allocationProductName).toLowerCase() === String(cartItem.name).toLowerCase();
+          }
+          return cart.length === 1;
+        });
+      };
       const hasServerTaxData = Number.isFinite(serverSubtotal)
         && Number.isFinite(serverGstAmount)
         && Number.isFinite(serverGrandTotal)
@@ -1953,6 +2020,7 @@ const BillingPage = () => {
           const enteredPrice = Number(item.enteredPrice ?? item.price ?? cart[index].price);
           return {
             name: item.name ?? item.productName ?? cart[index].name,
+            pharmacyBatchAllocations: getItemPharmacyAllocations(item, cart[index]),
             hsn: item.hsn ?? item.hsnCode ?? item.hsnSac ?? cart[index].hsn,
             qty: Number(item.qty ?? item.quantity ?? cart[index].qty),
             price: Number(item.price ?? item.enteredPrice ?? cart[index].price),
@@ -1965,10 +2033,12 @@ const BillingPage = () => {
             igstAmount: Number(item.igstAmount ?? item.igst ?? 0),
           };
         })
-        : cart.map((item) => {
+        : cart.map((item, index) => {
           const taxSummary = getItemTaxSummary(item, item.qty);
+          const serverItem = serverItems[index] || {};
           return {
             name: item.name,
+            pharmacyBatchAllocations: getItemPharmacyAllocations(serverItem, item),
             hsn: item.hsn,
             qty: Number(item.qty) || 0,
             price: Number(item.price) || 0,
@@ -2108,6 +2178,7 @@ const BillingPage = () => {
         subtotal: authoritativeSubtotal,
         gst: authoritativeGstAmount,
         grandTotal: authoritativeGrandTotal,
+        pharmacyInventoryEnabled,
         items: authoritativeItems,
       };
 
@@ -2273,10 +2344,11 @@ const BillingPage = () => {
           ← Back to Dashboard
         </button>
         <div className="billing-header-copy">
-          <h1>POS Billing</h1>
+          <h1>{pharmacyInventoryEnabled ? 'Medical Store Billing' : 'POS Billing'}</h1>
           <p>
             Invoice #{invoiceNo} | Cart: {cart.length} products · {cartQuantity} units
           </p>
+          {pharmacyInventoryEnabled && <p className="medical-billing-note">Eligible batch availability is checked when the invoice is saved.</p>}
           {!isBillingWritable && <p className="error-text">Read-only mode: billing viewer access.</p>}
         </div>
       </header>
@@ -2482,7 +2554,10 @@ const BillingPage = () => {
                         )}
                       </p>
                       <small>
-                        HSN: {product.hsn || 'Missing'} | Stock: {product.stock}
+                        HSN: {product.hsn || 'Missing'}
+                        {pharmacyInventoryEnabled
+                          ? ' | Eligible batch stock is checked at invoice save'
+                          : ` | Stock: ${product.stock}`}
                         {Number(product.salesCount ?? 0) > 0 ? ` | Sold: ${product.salesCount}` : ''}
                       </small>
                     </div>
@@ -2662,6 +2737,7 @@ const BillingPage = () => {
                 const lineTaxSummary = getItemTaxSummary(item, item.qty);
                 const itemTotalWithGst = lineTaxSummary.itemTotal;
                 const hasGstConfiguration = hasValidGstConfiguration(item);
+                const batchDetails = pharmacyInventoryEnabled ? getInvoiceBatchDetails(item) : '';
                 
                 return (
                   <div
@@ -2714,7 +2790,15 @@ const BillingPage = () => {
                           = ₹{itemTotalWithGst.toLocaleString('en-IN', {minimumFractionDigits: 2})}
                         </span>
                       </div>
-                      <p className="qty-text">Qty: {item.qty} | Stock: {item.stock}</p>
+                      <p className="qty-text">
+                        Qty: {item.qty}
+                        {pharmacyInventoryEnabled
+                          ? ' | Eligible batch stock checked when invoiced'
+                          : ` | Stock: ${item.stock}`}
+                      </p>
+                      {batchDetails && (
+                        <p className="medical-billing-batch-details">{batchDetails}</p>
+                      )}
                     </div>
                     <div className="cart-item-right">
                       <div className="qty-controls">
@@ -2723,7 +2807,7 @@ const BillingPage = () => {
                           className="quantity-input"
                           type="number"
                           min="0"
-                          max={item.stock}
+                          max={pharmacyInventoryEnabled ? undefined : item.stock}
                           step="1"
                           value={quantityDrafts[item.id] ?? String(item.qty)}
                           onChange={(event) => setQuantityDrafts(currentDrafts => ({

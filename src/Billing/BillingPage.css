@@ -87,6 +87,18 @@
   font-family: 'Segoe UI', Roboto, sans-serif;
 }
 
+.medical-billing-note,
+.medical-billing-batch-details {
+  color: var(--billing-text-faint);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.medical-billing-batch-details {
+  margin: 6px 0 0;
+  color: var(--billing-primary);
+}
+
 .page-header {
   display: flex;
   align-items: center;

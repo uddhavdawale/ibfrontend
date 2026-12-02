@@ -107,9 +107,26 @@ export const normalizeInvoiceData = (invoiceData = {}) => {
     const gstPercent = Number(item.gst ?? item.gstRate ?? 0);
     const { taxableAmount, cgstValue, sgstValue, igstValue, total } = itemTaxDetails[index];
 
+    const pharmacyBatchAllocations = Array.isArray(item.pharmacyBatchAllocations)
+      ? item.pharmacyBatchAllocations
+      : [];
+    const batchLabels = pharmacyBatchAllocations.map((allocation) => [
+      allocation.batchNumber || allocation.batch?.batchNumber
+        || (typeof allocation.batch === 'string' ? allocation.batch : ''),
+      (allocation.expiryDate || allocation.batch?.expiryDate)
+        ? `Exp ${allocation.expiryDate || allocation.batch?.expiryDate}`
+        : '',
+      Number(allocation.soldQuantity) > 0
+        ? `Qty ${allocation.soldQuantity}`
+        : '',
+    ].filter(Boolean).join(' · ')).filter(Boolean);
+    const batchSummary = batchLabels.join('; ');
+    const itemLabel = invoiceData.pharmacyInventoryEnabled && batchSummary
+      ? `${item.item || item.name || '-'}\n${batchSummary}`
+      : item.item || item.name || '-';
     const row = [
       String(index + 1),
-      item.item || item.name || '-',
+      itemLabel,
     ];
     if (!isNonGstInvoice) row.push(item.hsn || '9999');
     row.push(

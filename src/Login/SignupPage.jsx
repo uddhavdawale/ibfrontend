@@ -199,6 +199,11 @@ const SignupPage = () => {
         pincode: formData.pincode.trim(),
         gstin: isRetailer ? formData.gstin.trim().toUpperCase() : '',
         shopType: isRetailer ? formData.shopType : '',
+        storeType: isRetailer
+          ? formData.shopType === 'pharma'
+            ? 'PHARMACY'
+            : formData.shopType === 'medical' ? 'MEDICAL' : undefined
+          : undefined,
         pan: isPartner ? formData.pan.trim().toUpperCase() : '',
         caCertificate: isPartner ? formData.caCertificate.trim() : '',
         practiceArea: isPartner ? formData.practiceArea : '',
@@ -485,7 +490,8 @@ const SignupPage = () => {
                           <option value="">Select shop type</option>
                           <option value="kirana">Kirana / grocery</option>
                           <option value="electronics">Electronics</option>
-                          <option value="pharma">Pharmacy</option>
+                          <option value="pharma">Pharma store</option>
+                          <option value="medical">Medical store</option>
                           <option value="other">Other</option>
                         </select>
                       </div>
