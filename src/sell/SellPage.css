@@ -710,6 +710,14 @@
   color: var(--sell-text-soft);
 }
 
+.sell-dashboard .invoice-batch-details {
+  display: block;
+  margin-top: 4px;
+  color: var(--sell-text-soft);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
 .sell-dashboard .order-totals {
   background: var(--sell-panel-soft);
   border: 1px solid var(--sell-border);

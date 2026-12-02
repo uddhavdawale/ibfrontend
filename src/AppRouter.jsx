@@ -28,8 +28,9 @@ import AdminReportsPage from './Admin/AdminReportsPage.jsx';
 import AdminSignupApprovalsPage from './Admin/AdminSignupApprovalsPage.jsx';
 import AdminUsersPage from './Admin/AdminUsersPage.jsx';
 import AdminAuditLogsPage from './Admin/AdminAuditLogsPage.jsx';
-import { API_ENDPOINTS, refreshAccessToken, setAccessToken, getAccessToken, setUnauthorizedHandler, logoutRequest, clearAuthState, emitAuthLogout, emitAuthToast, getCurrentUserProfile, advanceAuthSessionRevision } from './Config/api.js';
+import { API_ENDPOINTS, apiFetch, refreshAccessToken, setAccessToken, getAccessToken, setUnauthorizedHandler, logoutRequest, clearAuthState, emitAuthLogout, emitAuthToast, getCurrentUserProfile, advanceAuthSessionRevision } from './Config/api.js';
 import { normalizeStoreRole, canAccessBilling, canAccessInventory, canAccessSellOrders, canAccessAdminPanel, canManageUsers, canAccessAudit, canAccessCashCollectionTickets, isCashCollectionSeller } from './Security/storeRoles.js';
+import logger from './utils/logger.js';
 
 const clearAuthStorage = () => {
   clearAuthState();
@@ -59,6 +60,8 @@ const AppRoutes = () => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState(null);
+  const [pharmacyInventoryEnabled, setPharmacyInventoryEnabled] = useState(false);
+  const [pharmacyProfileLoading, setPharmacyProfileLoading] = useState(false);
   const lastSessionValidationAtRef = useRef(0);
   const sessionValidationInFlightRef = useRef(false);
   const authTransitionVersionRef = useRef(0);
@@ -73,6 +76,8 @@ const AppRoutes = () => {
       emitAuthLogout();
       setIsAuthenticated(false);
       setUser(null);
+      setPharmacyInventoryEnabled(false);
+      setPharmacyProfileLoading(false);
       if (window.location.pathname !== '/login') {
         navigate('/login', { replace: true });
       }
@@ -85,6 +90,55 @@ const AppRoutes = () => {
     });
     return () => setUnauthorizedHandler(null);
   }, [logoutUser]);
+
+  const pharmacyProfileKey = String(
+    user?.tenantId
+    ?? user?.tenant?.id
+    ?? user?.storeId
+    ?? user?.organizationId
+    ?? user?.username
+    ?? user?.userName
+    ?? ''
+  );
+
+  useEffect(() => {
+    if (!isAuthenticated || !pharmacyProfileKey) {
+      setPharmacyInventoryEnabled(false);
+      setPharmacyProfileLoading(false);
+      return undefined;
+    }
+
+    let active = true;
+    const transitionVersion = authTransitionVersionRef.current;
+    const isCurrentTransition = () => active && transitionVersion === authTransitionVersionRef.current;
+    setPharmacyInventoryEnabled(false);
+    setPharmacyProfileLoading(true);
+
+    const loadTenantStoreProfile = async () => {
+      try {
+        const response = await apiFetch(API_ENDPOINTS.tenantStoreProfile);
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(payload?.message || `Store profile could not be loaded (${response.status})`);
+        }
+        const storeProfile = payload?.storeProfile ?? payload?.data?.storeProfile ?? payload?.data ?? payload;
+        if (!storeProfile || typeof storeProfile !== 'object') {
+          throw new Error('Store profile response is invalid.');
+        }
+        if (isCurrentTransition()) {
+          setPharmacyInventoryEnabled(storeProfile.pharmacyInventoryEnabled === true);
+        }
+      } catch (error) {
+        logger.warn('Unable to verify pharmacy inventory feature for this tenant', error);
+        if (isCurrentTransition()) setPharmacyInventoryEnabled(false);
+      } finally {
+        if (isCurrentTransition()) setPharmacyProfileLoading(false);
+      }
+    };
+
+    loadTenantStoreProfile();
+    return () => { active = false; };
+  }, [isAuthenticated, pharmacyProfileKey, user]);
 
   const validateServerSession = useCallback(async (reason = 'periodic') => {
     if (!isAuthenticated || loading) return;
@@ -119,6 +173,8 @@ const AppRoutes = () => {
         emitAuthToast('Your session expired. Please log in again.');
         setIsAuthenticated(false);
         setUser(null);
+        setPharmacyInventoryEnabled(false);
+        setPharmacyProfileLoading(false);
         navigate('/login', { replace: true });
       }
     };
@@ -202,6 +258,7 @@ const AppRoutes = () => {
             if (getAccessToken()) {
               setUser(parsedUser);
               setIsAuthenticated(true);
+              setPharmacyProfileLoading(true);
             } else {
               clearAuthStorage();
               emitAuthToast('Your session expired. Please log in again.');
@@ -236,6 +293,7 @@ const AppRoutes = () => {
         if (isCurrentTransition()) {
           setUser(nextUser);
           setIsAuthenticated(true);
+          setPharmacyProfileLoading(true);
           localStorage.setItem('user', JSON.stringify(nextUser));
         }
       } catch (error) {
@@ -262,6 +320,9 @@ const AppRoutes = () => {
       role: normalizeStoreRole(userData?.role),
     };
 
+    setPharmacyInventoryEnabled(false);
+    setPharmacyProfileLoading(false);
+
     const backendConfig = userData?.config || {};
     const mfaEnabled = resolveMfaContext(backendConfig, userData).enabled;
     const isPlatformAdmin = canAccessAdminPanel(normalizedUser.role);
@@ -283,6 +344,7 @@ const AppRoutes = () => {
 
     setIsAuthenticated(true);
     setUser(normalizedUser);
+    setPharmacyProfileLoading(true);
     localStorage.setItem('user', JSON.stringify(normalizedUser));
     localStorage.removeItem('pendingMfaUser');
     localStorage.removeItem('shopProfile');
@@ -326,6 +388,7 @@ const AppRoutes = () => {
 
     setIsAuthenticated(true);
     setUser(normalizedUser);
+    setPharmacyProfileLoading(true);
     localStorage.setItem('user', JSON.stringify(normalizedUser));
     localStorage.removeItem('pendingMfaUser');
     sessionStorage.setItem('mfaVerified', 'true');
@@ -352,6 +415,9 @@ const AppRoutes = () => {
   const canOpenAudit = canAccessAudit(role);
   const canViewAdminPanel = canAccessAdminPanel(role);
   const canManageUsersList = canManageUsers(role);
+  const pharmacyProfileLoadingScreen = (
+    <div className="loading-screen" role="status">Checking store setup…</div>
+  );
 
   return (
     <>
@@ -376,15 +442,15 @@ const AppRoutes = () => {
               : <Navigate to="/login" replace />}
       />
       <Route path="/" element={!isAuthenticated ? <App /> : (canAccessAdminPanel(role) ? <Navigate to="/admin/dashboard" replace /> : <Navigate to="/dashboard" replace />)} />
-      <Route path="/dashboard" element={isAuthenticated ? (canAccessAdminPanel(role) ? <Navigate to="/admin/dashboard" replace /> : isCashSeller ? <Suspense fallback={<div className="loading-screen" role="status">Loading cash collections…</div>}><PaymentCollectionPage /></Suspense> : <Dashboard username={user?.name || ''} onLogout={logoutUser} />) : <Navigate to="/login" replace />} />
+      <Route path="/dashboard" element={isAuthenticated ? (canAccessAdminPanel(role) ? <Navigate to="/admin/dashboard" replace /> : isCashSeller ? <Suspense fallback={<div className="loading-screen" role="status">Loading cash collections…</div>}><PaymentCollectionPage /></Suspense> : pharmacyProfileLoading ? pharmacyProfileLoadingScreen : <Dashboard username={user?.name || ''} onLogout={logoutUser} pharmacyInventoryEnabled={pharmacyInventoryEnabled} pharmacyProfileLoading={pharmacyProfileLoading} />) : <Navigate to="/login" replace />} />
       <Route path="/profile" element={isAuthenticated ? <ProfilePage username={user?.name || ''} onLogout={logoutUser} /> : <Navigate to="/login" replace />} />
-      <Route path="/billing" element={isAuthenticated ? (canOpenBilling ? <BillingPage /> : <Navigate to="/access-denied" state={{ from: '/billing', role }} replace />) : <Navigate to="/login" replace />} />
+      <Route path="/billing" element={isAuthenticated ? (canOpenBilling ? pharmacyProfileLoading ? pharmacyProfileLoadingScreen : <BillingPage pharmacyInventoryEnabled={pharmacyInventoryEnabled} /> : <Navigate to="/access-denied" state={{ from: '/billing', role }} replace />) : <Navigate to="/login" replace />} />
       <Route path="/ledger" element={isAuthenticated ? ((canOpenBilling || canOpenInventory) ? <Suspense fallback={<div className="loading-screen" role="status">Loading ledgers…</div>}><LedgerHubPage allowedViews={[
         ...(canOpenBilling ? ['sales', 'customer'] : []),
         ...(canOpenInventory ? ['inventory'] : []),
       ]} /></Suspense> : <Navigate to="/access-denied" state={{ from: '/ledger', role }} replace />) : <Navigate to="/login" replace />} />
-      <Route path="/inventory/report" element={isAuthenticated ? (canOpenInventory ? <Suspense fallback={<div className="loading-screen" role="status">Loading inventory report…</div>}><InventoryReportPage /></Suspense> : <Navigate to="/access-denied" state={{ from: '/inventory/report', role }} replace />) : <Navigate to="/login" replace />} />
-      <Route path="/inventory" element={isAuthenticated ? (canOpenInventory ? <InventoryPage /> : <Navigate to="/access-denied" state={{ from: '/inventory', role }} replace />) : <Navigate to="/login" replace />} />
+      <Route path="/inventory/report" element={isAuthenticated ? (canOpenInventory ? pharmacyProfileLoading ? pharmacyProfileLoadingScreen : pharmacyInventoryEnabled ? <InventoryPage pharmacyInventoryEnabled /> : <Suspense fallback={<div className="loading-screen" role="status">Loading inventory report…</div>}><InventoryReportPage /></Suspense> : <Navigate to="/access-denied" state={{ from: '/inventory/report', role }} replace />) : <Navigate to="/login" replace />} />
+      <Route path="/inventory" element={isAuthenticated ? (canOpenInventory ? pharmacyProfileLoading ? pharmacyProfileLoadingScreen : <InventoryPage pharmacyInventoryEnabled={pharmacyInventoryEnabled} /> : <Navigate to="/access-denied" state={{ from: '/inventory', role }} replace />) : <Navigate to="/login" replace />} />
       <Route path="/signup" element={<SignupPage />} />
       <Route path="/contact" element={<ContactPage />} />
       <Route path="/contact" element={<ContactPage />} />

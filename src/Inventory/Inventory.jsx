@@ -7,6 +7,8 @@ import logger from '../utils/logger';
 import InventoryUploadDialog from '../modules/inventoryUpload/InventoryUploadDialog';
 import { canWriteInventory, getCurrentUserRole } from '../Security/storeRoles';
 
+const MedicalInventoryPage = React.lazy(() => import('../modules/medicalInventory/MedicalInventoryPage'));
+
 const exportInventoryData = (items, format = 'csv') => {
   const rows = items.map((item) => ({
     Id: item.id,
@@ -30,7 +32,7 @@ const exportInventoryData = (items, format = 'csv') => {
 const MAX_EXPORT_ROWS = 500;
 const EXPORT_COOLDOWN_MS = 60 * 1000;
 
-const InventoryPage = () => {
+const RetailInventoryPage = () => {
   const navigate = useNavigate();
   
   const [products, setProducts] = useState([]);
@@ -457,5 +459,11 @@ const saveProduct = async (e, isEdit = false) => {
     </div>
   );
 };
+
+const InventoryPage = ({ pharmacyInventoryEnabled = false }) => (
+  pharmacyInventoryEnabled
+    ? <React.Suspense fallback={<div className="loading-screen" role="status">Loading pharmacy inventory…</div>}><MedicalInventoryPage /></React.Suspense>
+    : <RetailInventoryPage />
+);
 
 export default InventoryPage;

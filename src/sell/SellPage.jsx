@@ -295,6 +295,9 @@ const resolvePaymentStatus = (invoice, grandTotal) => {
 };
 
 const normalizeInvoiceToOrder = (invoice, index = 0, fallbackSoldBy = "Current User") => {
+  const invoiceBatchAllocations = Array.isArray(invoice.pharmacyBatchAllocations)
+    ? invoice.pharmacyBatchAllocations
+    : [];
   const rawItems = Array.isArray(invoice.items)
     ? invoice.items
     : Array.isArray(invoice.lineItems)
@@ -313,10 +316,26 @@ const normalizeInvoiceToOrder = (invoice, index = 0, fallbackSoldBy = "Current U
     const unitPrice = Number(rawUnitPrice ?? 0);
     const gstRate = Number(item.gstRate ?? item.gst ?? item.taxRate ?? 0);
     const lineTotal = Number(item.total ?? item.amount ?? item.lineTotal ?? (unitPrice * quantity));
+    const productId = item.productId ?? item.product_id ?? item.product?.id ?? item.productID ?? null;
+    const directAllocations = item.pharmacyBatchAllocations;
+    const pharmacyBatchAllocations = Array.isArray(directAllocations) && directAllocations.length > 0
+      ? directAllocations
+      : invoiceBatchAllocations.filter((allocation) => {
+        const allocationProductId = allocation.productId ?? allocation.product?.id;
+        if (allocationProductId !== undefined && allocationProductId !== null && productId !== null) {
+          return String(allocationProductId) === String(productId);
+        }
+        const allocationProductName = allocation.productName ?? allocation.product?.name;
+        if (allocationProductName) {
+          return String(allocationProductName).toLowerCase()
+            === String(item.name ?? item.item ?? item.productName ?? '').toLowerCase();
+        }
+        return rawItems.length === 1;
+      });
 
     return {
       sn: item.sn ?? itemIndex + 1,
-      productId: item.productId ?? item.product_id ?? item.product?.id ?? item.productID ?? null,
+      productId,
       unitPriceAvailable: rawUnitPrice !== undefined && rawUnitPrice !== null && rawUnitPrice !== '',
       item: item.name ?? item.item ?? item.productName ?? `Item ${itemIndex + 1}`,
       hsn: item.hsn ?? item.hsnCode ?? "9999",
@@ -324,9 +343,12 @@ const normalizeInvoiceToOrder = (invoice, index = 0, fallbackSoldBy = "Current U
       rate: unitPrice,
       gst: gstRate,
       total: lineTotal,
+      pharmacyBatchAllocations,
     };
   });
 
+  const hasPharmacyAllocations = invoiceBatchAllocations.length > 0
+    || normalizedItems.some((item) => item.pharmacyBatchAllocations.length > 0);
   const reportedGst = Number(
     invoice.totalGst ??
     invoice.gstAmount ??
@@ -428,6 +450,8 @@ const normalizeInvoiceToOrder = (invoice, index = 0, fallbackSoldBy = "Current U
     status: resolvedStatus,
     billType: invoice.billType || (invoice.isGstInvoice === false ? 'non-gst' : 'gst'),
     items: normalizedItems,
+    pharmacyInventoryEnabled: hasPharmacyAllocations,
+    pharmacyBatchAllocations: invoiceBatchAllocations,
     notes: invoice.notes ?? "",
     dueInDays: invoice.dueInDays ?? 7,
   };
@@ -1339,7 +1363,25 @@ const OrderDetail = ({
                 return (
                   <tr key={item.sn}>
                     <td>{item.sn}</td>
-                    <td>{item.item}</td>
+                    <td>
+                      {item.item}
+                      {order.pharmacyInventoryEnabled && item.pharmacyBatchAllocations?.length > 0 && (
+                        <small className="invoice-batch-details">
+                          {item.pharmacyBatchAllocations.map((allocation) => {
+                            const batchNumber = allocation.batchNumber
+                              || allocation.batch?.batchNumber
+                              || (typeof allocation.batch === 'string' ? allocation.batch : '');
+                            const expiryDate = allocation.expiryDate || allocation.batch?.expiryDate;
+                            const soldQuantity = allocation.soldQuantity;
+                            return [
+                              batchNumber ? `Batch ${batchNumber}` : '',
+                              expiryDate ? `Exp ${expiryDate}` : '',
+                              Number(soldQuantity) > 0 ? `Qty ${soldQuantity}` : '',
+                            ].filter(Boolean).join(' · ');
+                          }).filter(Boolean).join('; ')}
+                        </small>
+                      )}
+                    </td>
                     {isGstInvoice && <td>{item.hsn}</td>}
                     <td>{item.qty}</td>
                     <td>₹{item.rate.toFixed(2)}</td>

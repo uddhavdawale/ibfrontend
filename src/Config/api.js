@@ -16,6 +16,7 @@ export const API_ENDPOINTS = {
   logout: `${API_BASE_URL}/api/auth/logout`,
   userProfile: `${API_BASE_URL}/api/users/me`,
   shopProfile: `${API_BASE_URL}/api/shop/me`,
+  tenantStoreProfile: `${API_BASE_URL}/api/tenant/store-profile`,
   whatsappIntegration: `${API_BASE_URL}/api/integrations/whatsapp`,
   whatsappWebhook: `${API_BASE_URL}/api/v1/webhooks/whatsapp`,
   userDashboard: `${API_BASE_URL}/api/users/me/dashboard`,
@@ -44,6 +45,29 @@ export const API_ENDPOINTS = {
     return `${API_BASE_URL}/api/products?${params}`;
   },
   inventoryValue: `${API_BASE_URL}/api/products/inventory-value`,
+  pharmacyInventoryReceipts: `${API_BASE_URL}/api/pharmacy/inventory/receipts`,
+  pharmacyInventoryBatchVerify: (batchId) => `${API_BASE_URL}/api/pharmacy/inventory/batches/${encodeURIComponent(batchId)}/verify`,
+  pharmacyInventoryBatchWriteOff: (batchId) => `${API_BASE_URL}/api/pharmacy/inventory/batches/${encodeURIComponent(batchId)}/write-off`,
+  pharmacyInventoryBatchesPage: (page = 0, size = 50, filters = {}) => {
+    const params = new URLSearchParams({
+      page: String(page),
+      size: String(size),
+      includeEmpty: String(Boolean(filters.includeEmpty)),
+    });
+    if (filters.productId) params.set('productId', String(filters.productId));
+    if (filters.expiryBefore) params.set('expiryBefore', filters.expiryBefore);
+    return `${API_BASE_URL}/api/pharmacy/inventory/batches?${params}`;
+  },
+  pharmacyInventoryAlerts: (expiryWindowDays = 90) => (
+    `${API_BASE_URL}/api/pharmacy/inventory/alerts?expiryWindowDays=${encodeURIComponent(expiryWindowDays)}`
+  ),
+  pharmacyInventoryMovementsPage: (page = 0, size = 50, filters = {}) => {
+    const params = new URLSearchParams({ page: String(page), size: String(size) });
+    if (filters.productId) params.set('productId', String(filters.productId));
+    if (filters.from) params.set('from', filters.from);
+    if (filters.to) params.set('to', filters.to);
+    return `${API_BASE_URL}/api/pharmacy/inventory/movements?${params}`;
+  },
   billingProducts: `${API_BASE_URL}/api/billing/products`,
   productsWithSize: (size = 1000) => `${API_BASE_URL}/api/products?size=${size}`,
   billingProductsPage: (page = 0, size = 100) => `${API_BASE_URL}/api/billing/products?page=${page}&size=${size}`,
