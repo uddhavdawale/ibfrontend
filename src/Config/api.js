@@ -68,6 +68,91 @@ export const API_ENDPOINTS = {
     if (filters.to) params.set('to', filters.to);
     return `${API_BASE_URL}/api/pharmacy/inventory/movements?${params}`;
   },
+  pharmacyInventoryStocktakesPage: (page = 0, size = 50) =>
+    `${API_BASE_URL}/api/pharmacy/inventory/stocktakes?page=${page}&size=${size}`,
+  pharmacyInventoryStocktakeById: (stocktakeId) =>
+    `${API_BASE_URL}/api/pharmacy/inventory/stocktakes/${encodeURIComponent(stocktakeId)}`,
+  pharmacyInventoryStocktakes: `${API_BASE_URL}/api/pharmacy/inventory/stocktakes`,
+  pharmacyInventoryHeldCustomerReturns: `${API_BASE_URL}/api/pharmacy/inventory/held-customer-returns`,
+  pharmacyInventoryReleaseCustomerReturn: (batchId) =>
+    `${API_BASE_URL}/api/pharmacy/inventory/batches/${encodeURIComponent(batchId)}/release-customer-return`,
+  pharmacyInventoryExpiredDisposalsPage: (page = 0, size = 50) =>
+    `${API_BASE_URL}/api/pharmacy/inventory/expired-disposals?page=${page}&size=${size}`,
+  pharmacyInventoryDisposeExpired: (batchId) =>
+    `${API_BASE_URL}/api/pharmacy/inventory/batches/${encodeURIComponent(batchId)}/dispose-expired`,
+  pharmacyInventoryReplenishment: (page = 0, size = 50) =>
+    `${API_BASE_URL}/api/pharmacy/inventory/replenishment-recommendations?page=${page}&size=${size}`,
+  pharmacyInventoryReplenishmentForecast: (coverageDays = 14, page = 0, size = 50) =>
+    `${API_BASE_URL}/api/pharmacy/inventory/replenishment-recommendations/forecast?coverageDays=${coverageDays}&page=${page}&size=${size}`,
+  pharmacyInventoryExpiryCandidates: (withinDays = 90, page = 0, size = 50) =>
+    `${API_BASE_URL}/api/pharmacy/inventory/expiry-actions/candidates?withinDays=${withinDays}&page=${page}&size=${size}`,
+  pharmacyInventoryExpiryActions: (filters = {}) => {
+    const params = new URLSearchParams({ page: String(filters.page ?? 0), size: String(filters.size ?? 50) });
+    if (filters.status) params.set('status', filters.status);
+    if (filters.assignedUserId) params.set('assignedUserId', String(filters.assignedUserId));
+    if (filters.dueFrom) params.set('dueFrom', filters.dueFrom);
+    if (filters.dueTo) params.set('dueTo', filters.dueTo);
+    return `${API_BASE_URL}/api/pharmacy/inventory/expiry-actions?${params}`;
+  },
+  pharmacyInventoryExpiryActionById: (actionId) =>
+    `${API_BASE_URL}/api/pharmacy/inventory/expiry-actions/${encodeURIComponent(actionId)}`,
+  pharmacyInventoryExpiryActionCreate: `${API_BASE_URL}/api/pharmacy/inventory/expiry-actions`,
+  pharmacyInventoryExpiryReminders: (withinDays = 7, page = 0, size = 50) =>
+    `${API_BASE_URL}/api/pharmacy/inventory/expiry-actions/reminders?withinDays=${withinDays}&page=${page}&size=${size}`,
+  pharmacyInventoryRecallsPage: (page = 0, size = 50) =>
+    `${API_BASE_URL}/api/pharmacy/inventory/recalls?page=${page}&size=${size}`,
+  pharmacyInventoryRecallById: (recallId) =>
+    `${API_BASE_URL}/api/pharmacy/inventory/recalls/${encodeURIComponent(recallId)}`,
+  pharmacyInventoryRecalls: `${API_BASE_URL}/api/pharmacy/inventory/recalls`,
+  pharmacyInventoryRecallRelease: (recallId, recallBatchId) =>
+    `${API_BASE_URL}/api/pharmacy/inventory/recalls/${encodeURIComponent(recallId)}/batches/${encodeURIComponent(recallBatchId)}/release`,
+  pharmacyInventoryTransfersPage: (page = 0, size = 50) =>
+    `${API_BASE_URL}/api/pharmacy/inventory/transfers?page=${page}&size=${size}`,
+  pharmacyInventoryTransferById: (transferId) =>
+    `${API_BASE_URL}/api/pharmacy/inventory/transfers/${encodeURIComponent(transferId)}`,
+  pharmacyInventoryTransfers: `${API_BASE_URL}/api/pharmacy/inventory/transfers`,
+  pharmacyInventoryTransferDispatch: (transferId) =>
+    `${API_BASE_URL}/api/pharmacy/inventory/transfers/${encodeURIComponent(transferId)}/dispatch`,
+  pharmacyInventoryTransferReceive: (transferId) =>
+    `${API_BASE_URL}/api/pharmacy/inventory/transfers/${encodeURIComponent(transferId)}/receive`,
+  pharmacyInventoryTransferCancel: (transferId) =>
+    `${API_BASE_URL}/api/pharmacy/inventory/transfers/${encodeURIComponent(transferId)}/cancel`,
+  pharmacyProcurementBase: `${API_BASE_URL}/api/pharmacy/procurement`,
+  pharmacyProcurementSuppliersPage: (page = 0, size = 50) =>
+    `${API_BASE_URL}/api/pharmacy/procurement/suppliers?page=${page}&size=${size}`,
+  pharmacyProcurementSupplierById: (supplierId) =>
+    `${API_BASE_URL}/api/pharmacy/procurement/suppliers/${encodeURIComponent(supplierId)}`,
+  pharmacyProcurementSupplierPayables: (supplierId) =>
+    `${API_BASE_URL}/api/pharmacy/procurement/suppliers/${encodeURIComponent(supplierId)}/payables`,
+  pharmacyProcurementPurchaseOrdersPage: (page = 0, size = 50, supplierId = '') => {
+    const params = new URLSearchParams({ page: String(page), size: String(size) });
+    if (supplierId) params.set('supplierId', String(supplierId));
+    return `${API_BASE_URL}/api/pharmacy/procurement/purchase-orders?${params}`;
+  },
+  pharmacyProcurementPurchaseOrderById: (orderId) =>
+    `${API_BASE_URL}/api/pharmacy/procurement/purchase-orders/${encodeURIComponent(orderId)}`,
+  pharmacyProcurementPurchaseOrders: `${API_BASE_URL}/api/pharmacy/procurement/purchase-orders`,
+  pharmacyProcurementReceipt: (orderId) =>
+    `${API_BASE_URL}/api/pharmacy/procurement/purchase-orders/${encodeURIComponent(orderId)}/receipts`,
+  pharmacyProcurementInvoice: (orderId) =>
+    `${API_BASE_URL}/api/pharmacy/procurement/purchase-orders/${encodeURIComponent(orderId)}/invoice`,
+  pharmacyProcurementPayment: (orderId) =>
+    `${API_BASE_URL}/api/pharmacy/procurement/purchase-orders/${encodeURIComponent(orderId)}/payments`,
+  pharmacyProcurementReturn: (orderId) =>
+    `${API_BASE_URL}/api/pharmacy/procurement/purchase-orders/${encodeURIComponent(orderId)}/returns`,
+  pharmacyProcurementCancel: (orderId) =>
+    `${API_BASE_URL}/api/pharmacy/procurement/purchase-orders/${encodeURIComponent(orderId)}/cancel`,
+  pharmacyProcurementBankStatementsPage: (page = 0, size = 50) =>
+    `${API_BASE_URL}/api/pharmacy/procurement/reconciliations/bank-statements?page=${page}&size=${size}`,
+  pharmacyProcurementBankStatementById: (statementId) =>
+    `${API_BASE_URL}/api/pharmacy/procurement/reconciliations/bank-statements/${encodeURIComponent(statementId)}`,
+  pharmacyProcurementBankStatements: `${API_BASE_URL}/api/pharmacy/procurement/reconciliations/bank-statements`,
+  pharmacyProcurementBankStatementMatch: (statementId, lineId) =>
+    `${API_BASE_URL}/api/pharmacy/procurement/reconciliations/bank-statements/${encodeURIComponent(statementId)}/lines/${encodeURIComponent(lineId)}/match`,
+  pharmacyProcurementBankStatementIgnore: (statementId, lineId) =>
+    `${API_BASE_URL}/api/pharmacy/procurement/reconciliations/bank-statements/${encodeURIComponent(statementId)}/lines/${encodeURIComponent(lineId)}/ignore`,
+  pharmacyProcurementBankStatementComplete: (statementId) =>
+    `${API_BASE_URL}/api/pharmacy/procurement/reconciliations/bank-statements/${encodeURIComponent(statementId)}/complete`,
   billingProducts: `${API_BASE_URL}/api/billing/products`,
   productsWithSize: (size = 1000) => `${API_BASE_URL}/api/products?size=${size}`,
   billingProductsPage: (page = 0, size = 100) => `${API_BASE_URL}/api/billing/products?page=${page}&size=${size}`,

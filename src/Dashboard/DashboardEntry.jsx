@@ -1033,6 +1033,13 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
               </button>
             )}
 
+            {pharmacyInventoryEnabled && (
+              <button className="nav-item" onClick={() => navigate('/procurement')}>
+                <span className="nav-icon">🚚</span>
+                <span>Procurement</span>
+              </button>
+            )}
+
             {canShowGstTab && (
               <button className={`nav-item ${activeTab === 'GSTFilling' ? 'active' : ''}`} onClick={() => setActiveTab('GSTFilling')}>
                 <span className="nav-icon">📋</span>

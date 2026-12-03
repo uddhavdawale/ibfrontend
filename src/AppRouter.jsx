@@ -12,6 +12,7 @@ import ContactPage from './Contact/ContactPage.jsx';
 import SellPage from './sell/SellPage.jsx';
 const PaymentCollectionPage = lazy(() => import('./Payments/PaymentCollectionPage.jsx'));
 const LedgerHubPage = lazy(() => import('./modules/ledger/LedgerHubPage.jsx'));
+const PharmacyProcurementPage = lazy(() => import('./modules/pharmacyProcurement/PharmacyProcurementPage.jsx'));
 const InventoryReportPage = lazy(() => import('./Inventory/InventoryReport.jsx'));
 const AdminHsnTaxRatesPage = lazy(() => import('./Admin/AdminHsnTaxRatesPage.jsx'));
 import MfaScreen from './auth/mfa/MfaScreen.jsx';
@@ -451,6 +452,7 @@ const AppRoutes = () => {
       ]} /></Suspense> : <Navigate to="/access-denied" state={{ from: '/ledger', role }} replace />) : <Navigate to="/login" replace />} />
       <Route path="/inventory/report" element={isAuthenticated ? (canOpenInventory ? pharmacyProfileLoading ? pharmacyProfileLoadingScreen : pharmacyInventoryEnabled ? <InventoryPage pharmacyInventoryEnabled /> : <Suspense fallback={<div className="loading-screen" role="status">Loading inventory report…</div>}><InventoryReportPage /></Suspense> : <Navigate to="/access-denied" state={{ from: '/inventory/report', role }} replace />) : <Navigate to="/login" replace />} />
       <Route path="/inventory" element={isAuthenticated ? (canOpenInventory ? pharmacyProfileLoading ? pharmacyProfileLoadingScreen : <InventoryPage pharmacyInventoryEnabled={pharmacyInventoryEnabled} /> : <Navigate to="/access-denied" state={{ from: '/inventory', role }} replace />) : <Navigate to="/login" replace />} />
+      <Route path="/procurement" element={isAuthenticated ? (pharmacyProfileLoading ? pharmacyProfileLoadingScreen : pharmacyInventoryEnabled ? <Suspense fallback={<div className="loading-screen" role="status">Loading supplier procurement…</div>}><PharmacyProcurementPage /></Suspense> : <Navigate to="/access-denied" state={{ from: '/procurement', role }} replace />) : <Navigate to="/login" replace />} />
       <Route path="/signup" element={<SignupPage />} />
       <Route path="/contact" element={<ContactPage />} />
       <Route path="/contact" element={<ContactPage />} />

@@ -130,6 +130,26 @@ const MedicalInventoryPage = () => {
   const [movementLoading, setMovementLoading] = useState(false);
   const [movementError, setMovementError] = useState('');
   const [activeView, setActiveView] = useState('batches');
+  const [heldReturns, setHeldReturns] = useState([]);
+  const [heldReturnsLoading, setHeldReturnsLoading] = useState(false);
+  const [heldReturnsError, setHeldReturnsError] = useState('');
+  const [stocktakes, setStocktakes] = useState([]);
+  const [stocktakePage, setStocktakePage] = useState(0);
+  const [stocktakeTotalPages, setStocktakeTotalPages] = useState(0);
+  const [stocktakesLoading, setStocktakesLoading] = useState(false);
+  const [stocktakesError, setStocktakesError] = useState('');
+  const [expiredDisposals, setExpiredDisposals] = useState([]);
+  const [expiredDisposalPage, setExpiredDisposalPage] = useState(0);
+  const [expiredDisposalTotalPages, setExpiredDisposalTotalPages] = useState(0);
+  const [expiredDisposalsLoading, setExpiredDisposalsLoading] = useState(false);
+  const [expiredDisposalsError, setExpiredDisposalsError] = useState('');
+  const [replenishment, setReplenishment] = useState([]);
+  const [replenishmentLoading, setReplenishmentLoading] = useState(false);
+  const [replenishmentError, setReplenishmentError] = useState('');
+  const [expiryActions, setExpiryActions] = useState([]);
+  const [expiryActionsLoading, setExpiryActionsLoading] = useState(false);
+  const [expiryActionsError, setExpiryActionsError] = useState('');
+  const [expiryCandidates, setExpiryCandidates] = useState([]);
   const [notice, setNotice] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [operation, setOperation] = useState('receipt');
@@ -142,6 +162,8 @@ const MedicalInventoryPage = () => {
   const movementRequestIdRef = useRef(0);
   const savingRef = useRef(false);
   const operationIdempotencyRef = useRef(null);
+  const [stocktakeBatchId, setStocktakeBatchId] = useState('');
+  const [stocktakeExpectedQuantity, setStocktakeExpectedQuantity] = useState('');
 
   const loadBatches = useCallback(async (page, filters) => {
     const requestId = ++batchRequestIdRef.current;
@@ -204,6 +226,98 @@ const MedicalInventoryPage = () => {
     }
   }, []);
 
+  const loadHeldReturns = useCallback(async () => {
+    setHeldReturnsLoading(true);
+    setHeldReturnsError('');
+    try {
+      const response = await apiFetch(API_ENDPOINTS.pharmacyInventoryHeldCustomerReturns);
+      const payload = await readResponse(response, 'Held customer returns');
+      setHeldReturns(getRows(payload));
+    } catch (loadError) {
+      setHeldReturns([]);
+      setHeldReturnsError(loadError.message || 'Unable to load held customer returns.');
+    } finally {
+      setHeldReturnsLoading(false);
+    }
+  }, []);
+
+  const loadStocktakes = useCallback(async (page) => {
+    setStocktakesLoading(true);
+    setStocktakesError('');
+    try {
+      const response = await apiFetch(API_ENDPOINTS.pharmacyInventoryStocktakesPage(page, PAGE_SIZE));
+      const payload = await readResponse(response, 'Stocktake history');
+      const pageInfo = getPageInfo(payload, PAGE_SIZE);
+      setStocktakes(getRows(payload));
+      setStocktakePage(pageInfo.number);
+      setStocktakeTotalPages(pageInfo.totalPages);
+    } catch (loadError) {
+      setStocktakes([]);
+      setStocktakesError(loadError.message || 'Unable to load stocktake history.');
+    } finally {
+      setStocktakesLoading(false);
+    }
+  }, []);
+
+  const loadExpiredDisposals = useCallback(async (page) => {
+    setExpiredDisposalsLoading(true);
+    setExpiredDisposalsError('');
+    try {
+      const response = await apiFetch(API_ENDPOINTS.pharmacyInventoryExpiredDisposalsPage(page, PAGE_SIZE));
+      const payload = await readResponse(response, 'Expired disposal history');
+      const pageInfo = getPageInfo(payload, PAGE_SIZE);
+      setExpiredDisposals(getRows(payload));
+      setExpiredDisposalPage(pageInfo.number);
+      setExpiredDisposalTotalPages(pageInfo.totalPages);
+    } catch (loadError) {
+      setExpiredDisposals([]);
+      setExpiredDisposalsError(loadError.message || 'Unable to load expired disposal history.');
+    } finally {
+      setExpiredDisposalsLoading(false);
+    }
+  }, []);
+
+  const loadReplenishment = useCallback(async () => {
+    setReplenishmentLoading(true);
+    setReplenishmentError('');
+    try {
+      const response = await apiFetch(API_ENDPOINTS.pharmacyInventoryReplenishment(0, PAGE_SIZE));
+      const payload = await readResponse(response, 'Replenishment recommendations');
+      setReplenishment(getRows(payload));
+    } catch (loadError) {
+      setReplenishment([]);
+      setReplenishmentError(loadError.message || 'Unable to load replenishment recommendations.');
+    } finally {
+      setReplenishmentLoading(false);
+    }
+  }, []);
+
+  const loadExpiryActions = useCallback(async () => {
+    setExpiryActionsLoading(true);
+    setExpiryActionsError('');
+    try {
+      const response = await apiFetch(API_ENDPOINTS.pharmacyInventoryExpiryActions({ page: 0, size: PAGE_SIZE }));
+      const payload = await readResponse(response, 'Expiry action queue');
+      setExpiryActions(getRows(payload));
+    } catch (loadError) {
+      setExpiryActions([]);
+      setExpiryActionsError(loadError.message || 'Unable to load expiry actions.');
+    } finally {
+      setExpiryActionsLoading(false);
+    }
+  }, []);
+
+  const loadExpiryCandidates = useCallback(async () => {
+    try {
+      const response = await apiFetch(API_ENDPOINTS.pharmacyInventoryExpiryCandidates(90, 0, PAGE_SIZE));
+      const payload = await readResponse(response, 'Expiry action candidates');
+      setExpiryCandidates(getRows(payload));
+    } catch (loadError) {
+      setExpiryCandidates([]);
+      setNotice(loadError.message || 'Unable to load expiry action candidates.');
+    }
+  }, []);
+
   useEffect(() => {
     loadBatches(batchPage, batchFilters);
   }, [batchPage, batchFilters, loadBatches]);
@@ -215,6 +329,23 @@ const MedicalInventoryPage = () => {
   useEffect(() => {
     if (activeView === 'movements') loadMovements(movementPage, movementFilters);
   }, [activeView, movementPage, movementFilters, loadMovements]);
+
+  useEffect(() => {
+    if (activeView === 'heldReturns') loadHeldReturns();
+    if (activeView === 'stocktakes') loadStocktakes(stocktakePage);
+    if (activeView === 'disposals') loadExpiredDisposals(expiredDisposalPage);
+    if (activeView === 'replenishment') loadReplenishment();
+    if (activeView === 'expiryActions') loadExpiryActions();
+  }, [
+    activeView,
+    stocktakePage,
+    expiredDisposalPage,
+    loadHeldReturns,
+    loadStocktakes,
+    loadExpiredDisposals,
+    loadReplenishment,
+    loadExpiryActions,
+  ]);
 
   useEffect(() => {
     if (!modalOpen || operation !== 'receipt') return undefined;
@@ -245,9 +376,12 @@ const MedicalInventoryPage = () => {
     setProductSearch('');
     setProducts([]);
     setProductError('');
+    setStocktakeBatchId('');
+    setStocktakeExpectedQuantity('');
     setNotice('');
     setModalOpen(true);
     operationIdempotencyRef.current = null;
+    if (nextOperation === 'expiryAction') loadExpiryCandidates();
   };
 
   const closeModal = () => {
@@ -260,6 +394,11 @@ const MedicalInventoryPage = () => {
     loadBatches(batchPage, batchFilters);
     loadAlerts();
     if (activeView === 'movements') loadMovements(movementPage, movementFilters);
+    if (activeView === 'heldReturns') loadHeldReturns();
+    if (activeView === 'stocktakes') loadStocktakes(stocktakePage);
+    if (activeView === 'disposals') loadExpiredDisposals(expiredDisposalPage);
+    if (activeView === 'replenishment') loadReplenishment();
+    if (activeView === 'expiryActions') loadExpiryActions();
   };
 
   const submitStockOperation = async (event) => {
@@ -308,6 +447,55 @@ const MedicalInventoryPage = () => {
       );
       if (!confirmed) return;
       payload = { quantity, reason };
+    } else if (operation === 'stocktake') {
+      const batchId = Number(formData.get('batchId'));
+      const expectedQuantity = Number(formData.get('expectedQuantity'));
+      const countedQuantity = Number(formData.get('countedQuantity'));
+      if (!Number.isSafeInteger(batchId) || batchId <= 0
+        || !Number.isSafeInteger(expectedQuantity) || expectedQuantity < 0
+        || !Number.isSafeInteger(countedQuantity) || countedQuantity < 0) {
+        setNotice('Enter valid batch and expected/count quantities.');
+        return;
+      }
+      payload = { reason, items: [{ batchId, expectedQuantity, countedQuantity }] };
+    } else if (operation === 'release') {
+      const batchNumber = String(formData.get('batchNumber') || '').trim();
+      const expiryDate = String(formData.get('expiryDate') || '').trim();
+      const inspectionNote = String(formData.get('inspectionNote') || '').trim();
+      if (!targetBatch?.id || !batchNumber || batchNumber.length > 100
+        || !expiryDate || !Number.isSafeInteger(quantity) || quantity <= 0
+        || quantity > Number(targetBatch?.remainingQuantity ?? targetBatch?.availableQuantity ?? 0)
+        || !inspectionNote) {
+        setNotice('Enter the inspected batch, expiry, quantity, and note. Quantity cannot exceed held stock.');
+        return;
+      }
+      payload = { batchNumber, expiryDate, quantity, inspectionNote };
+    } else if (operation === 'dispose') {
+      const disposalMethod = String(formData.get('disposalMethod') || '').trim();
+      const disposalReference = String(formData.get('disposalReference') || '').trim();
+      if (!targetBatch?.id || !Number.isSafeInteger(quantity) || quantity <= 0
+        || quantity > Number(targetBatch?.availableQuantity)
+        || !reason || reason.length > 350
+        || !['APPROVED_DISPOSAL_PROVIDER', 'INTERNAL_DESTRUCTION', 'OTHER'].includes(disposalMethod)) {
+        setNotice('Enter a valid disposal quantity, method, and reason of 350 characters or fewer.');
+        return;
+      }
+      payload = { quantity, disposalMethod, reason };
+      if (disposalReference) payload.disposalReference = disposalReference;
+    } else if (operation === 'expiryAction') {
+      const batchId = Number(formData.get('batchId'));
+      const assignedUserIdValue = String(formData.get('assignedUserId') || '').trim();
+      const dueDate = String(formData.get('dueDate') || '').trim();
+      const note = String(formData.get('note') || '').trim();
+      if (!Number.isSafeInteger(batchId) || batchId <= 0 || !dueDate
+        || dueDate < new Date().toISOString().slice(0, 10)
+        || note.length > 500) {
+        setNotice('Select a batch and enter a valid due date and operational note.');
+        return;
+      }
+      payload = { batchId, dueDate };
+      if (assignedUserIdValue) payload.assignedUserId = Number(assignedUserIdValue);
+      if (note) payload.note = note;
     } else {
       const name = String(formData.get('name') || '').trim();
       const category = String(formData.get('category') || '').trim() || 'Medicine';
@@ -324,7 +512,7 @@ const MedicalInventoryPage = () => {
 
     let idempotencyKey;
     const requestFingerprint = JSON.stringify({ operation, batchId: targetBatch?.id ?? null, payload });
-    if (operation === 'receipt' || operation === 'verify') {
+    if (['receipt', 'verify', 'stocktake', 'release', 'dispose'].includes(operation)) {
       try {
         const previousAttempt = operationIdempotencyRef.current;
         idempotencyKey = previousAttempt?.fingerprint === requestFingerprint
@@ -347,7 +535,15 @@ const MedicalInventoryPage = () => {
           ? API_ENDPOINTS.pharmacyInventoryBatchVerify(targetBatch.id)
           : operation === 'writeoff'
             ? API_ENDPOINTS.pharmacyInventoryBatchWriteOff(targetBatch.id)
-            : API_ENDPOINTS.products;
+            : operation === 'stocktake'
+              ? API_ENDPOINTS.pharmacyInventoryStocktakes
+              : operation === 'release'
+                ? API_ENDPOINTS.pharmacyInventoryReleaseCustomerReturn(targetBatch.id)
+                : operation === 'dispose'
+                  ? API_ENDPOINTS.pharmacyInventoryDisposeExpired(targetBatch.id)
+                  : operation === 'expiryAction'
+                    ? API_ENDPOINTS.pharmacyInventoryExpiryActionCreate
+                    : API_ENDPOINTS.products;
       const headers = { 'Content-Type': 'application/json' };
       if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
       const response = await apiFetch(endpoint, {
@@ -359,7 +555,11 @@ const MedicalInventoryPage = () => {
         ? 'Stock receipt'
         : operation === 'verify'
           ? 'Legacy batch verification'
-          : operation === 'writeoff' ? 'Batch write-off' : 'Medicine product creation');
+          : operation === 'writeoff'
+            ? 'Batch write-off'
+            : operation === 'expiryAction'
+              ? 'Expiry action create'
+              : 'Medicine product creation');
       operationIdempotencyRef.current = null;
       setModalOpen(false);
       setTargetBatch(null);
@@ -369,7 +569,15 @@ const MedicalInventoryPage = () => {
           ? 'Legacy batch verification recorded.'
           : operation === 'writeoff'
             ? 'Batch write-off recorded.'
-            : 'Medicine added with zero stock. Record a receipt to add a saleable batch.');
+            : operation === 'stocktake'
+              ? 'Physical stocktake recorded.'
+              : operation === 'release'
+                ? 'Customer-return inspection recorded and saleable stock refreshed.'
+                : operation === 'dispose'
+                  ? 'Expired-stock disposal recorded.'
+                  : operation === 'expiryAction'
+                    ? 'Expiry follow-up action created.'
+                    : 'Medicine added with zero stock. Record a receipt to add a saleable batch.');
       refreshInventory();
     } catch (error) {
       logger.error('Pharmacy inventory operation failed', error);
@@ -405,7 +613,17 @@ const MedicalInventoryPage = () => {
     ? 'Receive stock'
     : operation === 'verify'
       ? 'Verify migrated batch'
-      : operation === 'writeoff' ? 'Write off stock' : 'Add medicine';
+      : operation === 'writeoff'
+        ? 'Write off stock'
+        : operation === 'stocktake'
+          ? 'Record physical stock count'
+          : operation === 'release'
+            ? 'Inspect and release customer return'
+            : operation === 'dispose'
+              ? 'Dispose expired stock'
+              : operation === 'expiryAction'
+                ? 'Create expiry follow-up'
+                : 'Add medicine';
 
   return (
     <main className="pharmacy-inventory-page">
@@ -438,6 +656,11 @@ const MedicalInventoryPage = () => {
           >
             + Receive stock
           </button>
+          {canWrite && (
+            <button type="button" className="pharmacy-button secondary" onClick={() => openOperation('stocktake')}>
+              Physical count
+            </button>
+          )}
         </div>
       </header>
 
@@ -517,6 +740,15 @@ const MedicalInventoryPage = () => {
           >
             Movement history
           </button>
+          {canWrite && (
+            <>
+              <button type="button" className={activeView === 'heldReturns' ? 'selected' : ''} onClick={() => setActiveView('heldReturns')}>Customer returns</button>
+              <button type="button" className={activeView === 'stocktakes' ? 'selected' : ''} onClick={() => setActiveView('stocktakes')}>Stocktakes</button>
+              <button type="button" className={activeView === 'disposals' ? 'selected' : ''} onClick={() => setActiveView('disposals')}>Expired disposals</button>
+              <button type="button" className={activeView === 'replenishment' ? 'selected' : ''} onClick={() => setActiveView('replenishment')}>Replenishment</button>
+              <button type="button" className={activeView === 'expiryActions' ? 'selected' : ''} onClick={() => setActiveView('expiryActions')}>Expiry actions</button>
+            </>
+          )}
         </div>
 
         {activeView === 'batches' ? (
@@ -605,6 +837,14 @@ const MedicalInventoryPage = () => {
                               Write off
                             </button>
                           )}
+                          {Number(batch.availableQuantity) > 0
+                            && batch.expiryDate
+                            && new Date(`${String(batch.expiryDate).slice(0, 10)}T00:00:00`) < new Date(new Date().setHours(0, 0, 0, 0))
+                            && canWrite && (
+                              <button type="button" className="pharmacy-text-button danger" onClick={() => openOperation('dispose', batch)}>
+                                Dispose expired
+                              </button>
+                            )}
                         </td>
                       </tr>
                     );
@@ -632,7 +872,7 @@ const MedicalInventoryPage = () => {
               </div>
             </div>
           </div>
-        ) : (
+        ) : activeView === 'movements' ? (
           <div id="pharmacy-movements-panel" role="tabpanel" aria-labelledby="pharmacy-movements-tab">
             <div className="pharmacy-filter-row movement-filters">
               <label>
@@ -720,6 +960,137 @@ const MedicalInventoryPage = () => {
               </div>
             </div>
           </div>
+        ) : activeView === 'heldReturns' ? (
+          <div role="tabpanel" aria-label="Held customer returns">
+            {heldReturnsError && <div className="pharmacy-inline-error" role="alert"><span>{heldReturnsError}</span><button type="button" onClick={loadHeldReturns}>Retry</button></div>}
+            <div className="pharmacy-table-wrap">
+              <table className="pharmacy-table">
+                <thead><tr><th>Medicine / batch</th><th>Held quantity</th><th>Return reference</th><th>Action</th></tr></thead>
+                <tbody>
+                  {heldReturns.map((item) => (
+                    <tr key={item.id || item.batchId}>
+                      <td><strong>{item.productName || item.product?.name || 'Medicine'}</strong><br /><small>{item.batchNumber || `Batch ${item.batchId}`}</small></td>
+                      <td>{formatCount(item.remainingQuantity ?? item.heldQuantity ?? item.availableQuantity)}</td>
+                      <td>{item.returnReference || item.originalReturnReference || item.referenceId || '—'}</td>
+                      <td>{canWrite &&                       <button type="button" className="pharmacy-text-button" onClick={() => openOperation('release', {
+                        ...item,
+                        id: item.batchId || item.id,
+                        remainingQuantity: item.remainingQuantity ?? item.heldQuantity ?? item.availableQuantity,
+                      })}>Inspect and release</button>}</td>
+                    </tr>
+                  ))}
+                  {!heldReturnsLoading && heldReturns.length === 0 && <tr><td className="pharmacy-empty-cell" colSpan="4">No customer-return stock is awaiting inspection.</td></tr>}
+                  {heldReturnsLoading && <tr><td className="pharmacy-empty-cell" colSpan="4">Loading held returns…</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : activeView === 'stocktakes' ? (
+          <div role="tabpanel" aria-label="Stocktake history">
+            {stocktakesError && <div className="pharmacy-inline-error" role="alert"><span>{stocktakesError}</span><button type="button" onClick={() => loadStocktakes(stocktakePage)}>Retry</button></div>}
+            <div className="pharmacy-table-wrap">
+              <table className="pharmacy-table">
+                <thead><tr><th>Date</th><th>Reason</th><th>Lines</th><th>Reference</th></tr></thead>
+                <tbody>
+                  {stocktakes.map((item) => (
+                    <tr key={item.id}><td>{formatTimestamp(item.createdAt || item.stocktakeDate)}</td><td>{item.reason || '—'}</td><td>{item.items?.length ?? item.lineCount ?? '—'}</td><td>{item.id}</td></tr>
+                  ))}
+                  {!stocktakesLoading && stocktakes.length === 0 && <tr><td className="pharmacy-empty-cell" colSpan="4">No physical counts have been recorded.</td></tr>}
+                  {stocktakesLoading && <tr><td className="pharmacy-empty-cell" colSpan="4">Loading stocktake history…</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            <div className="pharmacy-pagination"><span>Page {stocktakeTotalPages ? stocktakePage + 1 : 0} of {stocktakeTotalPages || 0}</span><div><button type="button" disabled={stocktakePage <= 0} onClick={() => setStocktakePage((page) => page - 1)}>Previous</button><button type="button" disabled={!stocktakeTotalPages || stocktakePage + 1 >= stocktakeTotalPages} onClick={() => setStocktakePage((page) => page + 1)}>Next</button></div></div>
+          </div>
+        ) : activeView === 'replenishment' ? (
+          <div role="tabpanel" aria-label="Replenishment recommendations">
+            {replenishmentError && (
+              <div className="pharmacy-inline-error" role="alert">
+                <span>{replenishmentError}</span>
+                <button type="button" onClick={loadReplenishment}>Retry</button>
+              </div>
+            )}
+            <div className="pharmacy-table-wrap">
+              <table className="pharmacy-table">
+                <thead><tr><th>Medicine</th><th>Minimum</th><th>Saleable</th><th>Suggested order</th><th>Review</th></tr></thead>
+                <tbody>
+                  {replenishment.map((item) => (
+                    <tr key={item.productId}>
+                      <td><strong>{item.productName}</strong><br /><small>{item.sku || `Product ${item.productId}`}</small></td>
+                      <td>{formatCount(item.minimumStock)}</td>
+                      <td>{formatCount(item.saleableQuantity)}</td>
+                      <td>{formatCount(item.suggestedOrderQuantity)}</td>
+                      <td>
+                        {item.reviewRequired
+                          ? <span className="pharmacy-status-pill danger">Reconcile stock first</span>
+                          : <span className="pharmacy-status-pill success">Review before ordering</span>}
+                      </td>
+                    </tr>
+                  ))}
+                  {!replenishmentLoading && !replenishmentError && replenishment.length === 0 && (
+                    <tr><td className="pharmacy-empty-cell" colSpan="5">No configured products are below minimum stock.</td></tr>
+                  )}
+                  {replenishmentLoading && <tr><td className="pharmacy-empty-cell" colSpan="5">Loading replenishment advice…</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            <p className="pharmacy-workflow-hint">This is advisory only. Create purchase orders separately in Supplier procurement.</p>
+          </div>
+        ) : activeView === 'expiryActions' ? (
+          <div role="tabpanel" aria-label="Expiry action queue">
+            {canWrite && (
+              <div className="pharmacy-filter-row">
+                <button type="button" className="pharmacy-button primary" onClick={() => openOperation('expiryAction')}>
+                  Create expiry action
+                </button>
+              </div>
+            )}
+            {expiryActionsError && (
+              <div className="pharmacy-inline-error" role="alert">
+                <span>{expiryActionsError}</span>
+                <button type="button" onClick={loadExpiryActions}>Retry</button>
+              </div>
+            )}
+            <div className="pharmacy-table-wrap">
+              <table className="pharmacy-table">
+                <thead><tr><th>Medicine / batch</th><th>Status</th><th>Assignee</th><th>Due date</th><th>Note</th><th>Version</th></tr></thead>
+                <tbody>
+                  {expiryActions.map((item) => (
+                    <tr key={item.id}>
+                      <td><strong>{item.batch?.productName || item.productName || 'Medicine'}</strong><br /><small>{item.batch?.batchNumber || item.batchNumber || '—'}</small></td>
+                      <td>{item.status || '—'}</td>
+                      <td>{item.assignedUserName || item.assignedUserId || 'Unassigned'}</td>
+                      <td>{formatDate(item.dueDate)}</td>
+                      <td>{item.note || '—'}</td>
+                      <td>{item.version ?? '—'}</td>
+                    </tr>
+                  ))}
+                  {!expiryActionsLoading && !expiryActionsError && expiryActions.length === 0 && (
+                    <tr><td className="pharmacy-empty-cell" colSpan="6">No expiry follow-up actions match this view.</td></tr>
+                  )}
+                  {expiryActionsLoading && <tr><td className="pharmacy-empty-cell" colSpan="6">Loading expiry action queue…</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            <p className="pharmacy-workflow-hint">Candidates and actions use optimistic versions. Refresh before creating or updating an active action.</p>
+          </div>
+        ) : (
+          <div role="tabpanel" aria-label="Expired disposal history">
+            {expiredDisposalsError && <div className="pharmacy-inline-error" role="alert"><span>{expiredDisposalsError}</span><button type="button" onClick={() => loadExpiredDisposals(expiredDisposalPage)}>Retry</button></div>}
+            <div className="pharmacy-table-wrap">
+              <table className="pharmacy-table">
+                <thead><tr><th>Date</th><th>Medicine / batch</th><th>Disposed</th><th>Method</th><th>Reference</th></tr></thead>
+                <tbody>
+                  {expiredDisposals.map((item) => (
+                    <tr key={item.id}><td>{formatTimestamp(item.createdAt || item.disposedAt)}</td><td><strong>{item.productName || 'Medicine'}</strong><br /><small>{item.batchNumber || '—'}</small></td><td>{formatCount(item.disposedQuantity ?? item.quantity)}</td><td>{item.disposalMethod || '—'}</td><td>{item.disposalReference || '—'}</td></tr>
+                  ))}
+                  {!expiredDisposalsLoading && expiredDisposals.length === 0 && <tr><td className="pharmacy-empty-cell" colSpan="5">No expired-stock disposals have been recorded.</td></tr>}
+                  {expiredDisposalsLoading && <tr><td className="pharmacy-empty-cell" colSpan="5">Loading disposal history…</td></tr>}
+                </tbody>
+              </table>
+            </div>
+            <div className="pharmacy-pagination"><span>Page {expiredDisposalTotalPages ? expiredDisposalPage + 1 : 0} of {expiredDisposalTotalPages || 0}</span><div><button type="button" disabled={expiredDisposalPage <= 0} onClick={() => setExpiredDisposalPage((page) => page - 1)}>Previous</button><button type="button" disabled={!expiredDisposalTotalPages || expiredDisposalPage + 1 >= expiredDisposalTotalPages} onClick={() => setExpiredDisposalPage((page) => page + 1)}>Next</button></div></div>
+          </div>
         )}
       </section>
 
@@ -753,6 +1124,26 @@ const MedicalInventoryPage = () => {
             {operation === 'writeoff' && (
               <p className="pharmacy-modal-guidance">
                 A write-off is permanent, requires a reason, and will be recorded in the movement ledger.
+              </p>
+            )}
+            {operation === 'stocktake' && (
+              <p className="pharmacy-modal-guidance">
+                Start from the system quantity shown for the physical lot. If stock changed before submission, refresh and recount rather than using stale quantities.
+              </p>
+            )}
+            {operation === 'release' && (
+              <p className="pharmacy-modal-guidance">
+                Inspect the physical pack before release. Only inspected quantity becomes saleable; the customer refund remains a separate workflow.
+              </p>
+            )}
+            {operation === 'dispose' && (
+              <p className="pharmacy-modal-guidance">
+                Record only expired, positive-quantity stock removed through an approved process. This does not create supplier credit.
+              </p>
+            )}
+            {operation === 'expiryAction' && (
+              <p className="pharmacy-modal-guidance">
+                Assign an operational follow-up to a positive, saleable batch that is approaching expiry. Keep notes non-clinical.
               </p>
             )}
             {operation === 'product' && (
@@ -872,6 +1263,119 @@ const MedicalInventoryPage = () => {
                 </>
               )}
 
+              {operation === 'stocktake' && (
+                <>
+                  <label>
+                    <span>Batch</span>
+                    <select
+                      name="batchId"
+                      required
+                      value={stocktakeBatchId}
+                      onChange={(event) => {
+                        const nextBatchId = event.target.value;
+                        setStocktakeBatchId(nextBatchId);
+                        const selectedBatch = batches.find((batch) => String(batch.id) === String(nextBatchId));
+                        setStocktakeExpectedQuantity(selectedBatch?.availableQuantity ?? '');
+                      }}
+                    >
+                      <option value="" disabled>Select a batch</option>
+                      {batches.map((batch) => (
+                        <option key={batch.id} value={batch.id}>
+                          {getBatchName(batch)} · {batch.batchNumber || `Batch ${batch.id}`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <span>System quantity before count</span>
+                    <input name="expectedQuantity" type="number" min="0" step="1" value={stocktakeExpectedQuantity} readOnly required />
+                  </label>
+                  <label>
+                    <span>Physically counted quantity</span>
+                    <input name="countedQuantity" type="number" min="0" step="1" required />
+                  </label>
+                  <label className="pharmacy-form-wide">
+                    <span>Reason</span>
+                    <textarea name="reason" maxLength="350" rows="3" required placeholder="For example: Month-end physical count" />
+                  </label>
+                </>
+              )}
+
+              {operation === 'expiryAction' && (
+                <>
+                  <label className="pharmacy-form-wide">
+                    <span>Batch candidate</span>
+                    <select name="batchId" required defaultValue="">
+                      <option value="" disabled>Select an expiring batch</option>
+                      {expiryCandidates.map((candidate) => (
+                        <option key={candidate.batchId || candidate.id} value={candidate.batchId || candidate.id}>
+                          {candidate.productName || 'Medicine'} · {candidate.batchNumber || 'Batch'} · expires {formatDate(candidate.expiryDate)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    <span>Assigned user ID (optional)</span>
+                    <input name="assignedUserId" type="number" min="1" step="1" inputMode="numeric" />
+                  </label>
+                  <label>
+                    <span>Due date</span>
+                    <input name="dueDate" type="date" min={new Date().toISOString().slice(0, 10)} required />
+                  </label>
+                  <label className="pharmacy-form-wide">
+                    <span>Operational note</span>
+                    <textarea name="note" maxLength="500" rows="3" placeholder="For example: Check return eligibility and separate from shelf stock" />
+                  </label>
+                </>
+              )}
+
+              {operation === 'release' && (
+                <>
+                  <label>
+                    <span>Manufacturer batch number</span>
+                    <input name="batchNumber" defaultValue={targetBatch?.batchNumber || ''} maxLength="100" required />
+                  </label>
+                  <label>
+                    <span>Expiry date</span>
+                    <input name="expiryDate" type="date" defaultValue={targetBatch?.expiryDate || ''} min={new Date().toISOString().slice(0, 10)} required />
+                  </label>
+                  <label>
+                    <span>Inspected quantity</span>
+                    <input name="quantity" type="number" min="1" max={targetBatch?.remainingQuantity ?? targetBatch?.availableQuantity} step="1" required />
+                  </label>
+                  <label className="pharmacy-form-wide">
+                    <span>Inspection note</span>
+                    <textarea name="inspectionNote" maxLength="350" rows="3" required placeholder="Record the pack, seal, and inspection result" />
+                  </label>
+                </>
+              )}
+
+              {operation === 'dispose' && (
+                <>
+                  <label>
+                    <span>Quantity to dispose</span>
+                    <input name="quantity" type="number" min="1" max={targetBatch?.availableQuantity} step="1" required />
+                  </label>
+                  <label>
+                    <span>Disposal method</span>
+                    <select name="disposalMethod" required defaultValue="">
+                      <option value="" disabled>Select method</option>
+                      <option value="APPROVED_DISPOSAL_PROVIDER">Approved disposal provider</option>
+                      <option value="INTERNAL_DESTRUCTION">Internal destruction</option>
+                      <option value="OTHER">Other approved process</option>
+                    </select>
+                  </label>
+                  <label className="pharmacy-form-wide">
+                    <span>Reason</span>
+                    <textarea name="reason" maxLength="350" rows="3" required placeholder="For example: Expired stock removed from shelf" />
+                  </label>
+                  <label className="pharmacy-form-wide">
+                    <span>Disposal reference (optional)</span>
+                    <input name="disposalReference" maxLength="120" />
+                  </label>
+                </>
+              )}
+
               {notice && <p className="pharmacy-inline-error pharmacy-form-wide" role="alert">{notice}</p>}
               <div className="pharmacy-form-actions pharmacy-form-wide">
                 <button type="button" className="pharmacy-button secondary" onClick={closeModal} disabled={saving}>Cancel</button>
@@ -882,7 +1386,17 @@ const MedicalInventoryPage = () => {
                       ? 'Record receipt'
                       : operation === 'verify'
                         ? 'Verify batch'
-                        : operation === 'writeoff' ? 'Confirm write-off' : 'Create with zero stock'}
+                        : operation === 'writeoff'
+                          ? 'Confirm write-off'
+                          : operation === 'stocktake'
+                            ? 'Record physical count'
+                            : operation === 'release'
+                              ? 'Release inspected stock'
+                              : operation === 'dispose'
+                                ? 'Confirm disposal'
+                                : operation === 'expiryAction'
+                                  ? 'Create expiry action'
+                                  : 'Create with zero stock'}
                 </button>
               </div>
             </form>
