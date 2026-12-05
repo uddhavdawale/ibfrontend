@@ -5,11 +5,16 @@ import {
   readStoredShopProfile,
   resolveInvoiceIssuerProfile,
 } from '../modules/shopProfile/shopProfileService';
+import {
+  getInvoicePdfTheme,
+  readInvoiceAppearance,
+} from '../modules/invoiceTemplates/invoiceTemplatePreferences';
 
-export const buildInvoicePdf = async (invoiceData = {}) => {
+export const buildInvoicePdf = async (invoiceData = {}, appearanceOverride) => {
   const { jsPDF } = await import('jspdf');
   const { autoTable } = await import('jspdf-autotable');
 
+  const theme = getInvoicePdfTheme(appearanceOverride || readInvoiceAppearance());
   const normalized = normalizeInvoiceData(invoiceData);
   const activeShopProfile = resolveInvoiceIssuerProfile(
     invoiceData,
@@ -76,10 +81,14 @@ export const buildInvoicePdf = async (invoiceData = {}) => {
   pdf.rect(0, 0, pageWidth, 297, 'F');
 
   // Header band
-  pdf.setFillColor(27, 141, 84);
+  pdf.setFillColor(...theme.headerFill);
   pdf.rect(0, 0, pageWidth, 38, 'F');
+  if (theme.headerAccent) {
+    pdf.setFillColor(...theme.headerAccent);
+    pdf.rect(0, 0, theme.minimalHeader ? pageWidth : 4, theme.minimalHeader ? 3 : 38, 'F');
+  }
 
-  pdf.setTextColor(255, 255, 255);
+  pdf.setTextColor(...theme.headerText);
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(20);
   pdf.text(shopDisplayName, left, 17);
@@ -127,9 +136,9 @@ export const buildInvoicePdf = async (invoiceData = {}) => {
   const detailsBottomY = stateY + stateLines.length * 4.2;
   const billToHeight = Math.max(29, detailsBottomY - billToY + 4);
 
-  pdf.setFillColor(248, 250, 252);
+  pdf.setFillColor(...theme.panelFill);
   pdf.roundedRect(left, billToY, right - left, billToHeight, 2, 2, 'F');
-  pdf.setDrawColor(226, 232, 240);
+  pdf.setDrawColor(...theme.border);
   pdf.roundedRect(left, billToY, right - left, billToHeight, 2, 2, 'S');
 
   pdf.setFont('helvetica', 'bold');
@@ -204,17 +213,19 @@ export const buildInvoicePdf = async (invoiceData = {}) => {
       fontSize: 8,
       cellPadding: 3,
       overflow: 'linebreak',
-      lineColor: [226, 232, 240],
+      lineColor: theme.border,
       lineWidth: 0.2,
       textColor: [15, 23, 42],
       valign: 'middle',
     },
     headStyles: {
-      fillColor: [27, 141, 84],
-      textColor: [255, 255, 255],
+      fillColor: theme.tableHeaderFill,
+      textColor: theme.tableHeaderText,
       fontStyle: 'bold',
       fontSize: 8,
       halign: 'center',
+      lineColor: theme.minimalHeader ? theme.accent : theme.border,
+      lineWidth: theme.minimalHeader ? 0.4 : 0.2,
     },
     alternateRowStyles: {
       fillColor: [248, 250, 252],
@@ -266,9 +277,9 @@ export const buildInvoicePdf = async (invoiceData = {}) => {
   const rightHeight = measureRightHeight();
 
   // Left panel: amount in words + terms
-  pdf.setFillColor(248, 250, 252);
+  pdf.setFillColor(...theme.panelFill);
   pdf.roundedRect(left, sectionTop, leftWidth, leftHeight, 2, 2, 'F');
-  pdf.setDrawColor(226, 232, 240);
+  pdf.setDrawColor(...theme.border);
   pdf.roundedRect(left, sectionTop, leftWidth, leftHeight, 2, 2, 'S');
 
   let leftCursor = sectionTop + 7;
@@ -294,9 +305,9 @@ export const buildInvoicePdf = async (invoiceData = {}) => {
   pdf.text(leftLines, left + 5, leftCursor);
 
   // Right panel: payment summary
-  pdf.setFillColor(248, 250, 252);
+  pdf.setFillColor(...theme.panelFill);
   pdf.roundedRect(rightX, sectionTop, rightWidth, rightHeight, 2, 2, 'F');
-  pdf.setDrawColor(226, 232, 240);
+  pdf.setDrawColor(...theme.border);
   pdf.roundedRect(rightX, sectionTop, rightWidth, rightHeight, 2, 2, 'S');
 
   pdf.setTextColor(100, 116, 139);
@@ -307,7 +318,7 @@ export const buildInvoicePdf = async (invoiceData = {}) => {
   let rightCursor = sectionTop + 16;
   rightRows.forEach(([label, value, isBold, isHighlight]) => {
     if (label === 'divider') {
-      pdf.setDrawColor(226, 232, 240);
+      pdf.setDrawColor(...theme.border);
       pdf.line(rightX + 5, rightCursor - 3, right - 5, rightCursor - 3);
       rightCursor += 5;
       return;
@@ -341,7 +352,7 @@ export const buildInvoicePdf = async (invoiceData = {}) => {
 
   pdf.setFont('helvetica', 'italic');
   pdf.setFontSize(8.5);
-  pdf.setTextColor(27, 141, 84);
+  pdf.setTextColor(...theme.accent);
   pdf.text('Thank you for your business!', pageWidth / 2, footerTop + 19, { align: 'center' });
 
   pdf.setFont('helvetica', 'normal');

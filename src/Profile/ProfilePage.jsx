@@ -3,6 +3,7 @@ import './ProfilePage.css';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { API_ENDPOINTS, apiFetch, getCurrentUserProfile } from '../Config/api';
 import WhatsAppIntegrationSettings from '../modules/integrations/WhatsAppIntegrationSettings';
+import InvoiceAppearanceSettings from '../modules/invoiceTemplates/InvoiceAppearanceSettings';
 import { getCurrentUserRole, isStoreAdmin } from '../Security/storeRoles';
 
 const DOCUMENT_FIELDS = [
@@ -71,9 +72,11 @@ const ProfilePage = ({ username = "User", onLogout }) => {
   const [fileInputKey, setFileInputKey] = useState(0);
   const [searchParams, setSearchParams] = useSearchParams();
   const canManageIntegrations = isStoreAdmin(getCurrentUserRole());
-  const activeSection = canManageIntegrations && searchParams.get('tab') === 'integrations'
-    ? 'integrations'
-    : 'profile';
+  const activeSection = searchParams.get('tab') === 'invoice-appearance'
+    ? 'invoiceAppearance'
+    : canManageIntegrations && searchParams.get('tab') === 'integrations'
+      ? 'integrations'
+      : 'profile';
 
   useEffect(() => {
     let active = true;
@@ -243,6 +246,14 @@ const ProfilePage = ({ username = "User", onLogout }) => {
         >
           Profile
         </button>
+        <button
+          type="button"
+          className={`profile-tab ${activeSection === 'invoiceAppearance' ? 'active' : ''}`}
+          aria-current={activeSection === 'invoiceAppearance' ? 'page' : undefined}
+          onClick={() => setSearchParams({ tab: 'invoice-appearance' })}
+        >
+          Invoice appearance
+        </button>
         {canManageIntegrations && (
           <button
             type="button"
@@ -257,12 +268,14 @@ const ProfilePage = ({ username = "User", onLogout }) => {
 
       {/* PROFILE CONTENT */}
       <div className="profile-content">
-        {profileError && (
+        {profileError && activeSection !== 'invoiceAppearance' && (
           <div className="profile-error">{profileError}</div>
         )}
 
         {activeSection === 'integrations' ? (
           <WhatsAppIntegrationSettings />
+        ) : activeSection === 'invoiceAppearance' ? (
+          <InvoiceAppearanceSettings />
         ) : (
           <>
         {loading ? (
