@@ -4,6 +4,12 @@ import './BillingPage.css';
 import logger from '../utils/logger';
 import { API_ENDPOINTS, apiFetch, getCurrentUserProfile } from '../Config/api';
 import { buildInvoicePdf } from '../utils/invoicePdf';
+import {
+  getInvoicePreviewCssVariables,
+  getInvoiceTemplateClassName,
+  readInvoiceAppearance,
+} from '../modules/invoiceTemplates/invoiceTemplatePreferences';
+import { INVOICE_PREVIEW_TEMPLATE_STYLES } from '../modules/invoiceTemplates/invoicePreviewTemplateStyles';
 import { openWhatsAppChat } from '../utils/whatsapp';
 import createSecureIdempotencyKey from '../utils/createSecureIdempotencyKey';
 import {
@@ -1089,7 +1095,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
     return { subtotal, gst, grandTotal };
   };
 
-  const generateInvoicePdf = async (invoiceData, refreshShopProfile = true) => {
+  const generateInvoicePdf = async (invoiceData, refreshShopProfile = true, appearanceOverride) => {
     const hasIssuerSnapshot = Boolean(
       invoiceData.issuerName || invoiceData.issuerSnapshot?.issuerName
     );
@@ -1099,7 +1105,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
         ? await getCurrentShopProfile(true)
         : invoiceData.shopProfile || shopProfile || readStoredShopProfile();
     if (refreshShopProfile && !hasIssuerSnapshot) setShopProfile(currentShopProfile);
-    return buildInvoicePdf({ ...invoiceData, shopProfile: currentShopProfile });
+    return buildInvoicePdf({ ...invoiceData, shopProfile: currentShopProfile }, appearanceOverride);
   };
 
   const resolveCustomerDueState = (previousBalanceValue, totalAmountValue, receivedAmountValue) => {
@@ -1152,7 +1158,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
     }
   };
 
-  const shareInvoiceViaWhatsApp = async (invoiceData, shareWindow = window) => {
+  const shareInvoiceViaWhatsApp = async (invoiceData, shareWindow = window, appearanceOverride) => {
     const customerName = invoiceData.customerName || 'there';
     const invoiceShopName = getShopDisplayName(invoiceData.shopProfile || shopProfile);
     const whatsappMessage = `Hi ${customerName}! 😊\n\nThank you for shopping with ${invoiceShopName}. We truly appreciate your support and hope you enjoy your purchase.\n\nYour invoice ${invoiceData.invoiceNo} is ready. Total: ₹${invoiceData.grandTotal.toLocaleString('en-IN')}.\n\nIf you have any questions or need help, we're happy to assist. Have a wonderful day!\n\nWarm regards,\n${invoiceShopName}`;
@@ -1162,7 +1168,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
 
     let pdfBlob;
     try {
-      const pdf = await generateInvoicePdf(invoiceData, false);
+      const pdf = await generateInvoicePdf(invoiceData, false, appearanceOverride);
       pdfBlob = pdf.output('blob');
     } catch (error) {
       logger.error('Invoice PDF generation failed for WhatsApp sharing', error);
@@ -1179,8 +1185,8 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const shareInvoiceViaEmail = async (invoiceData) => {
-    const pdf = await generateInvoicePdf(invoiceData);
+  const shareInvoiceViaEmail = async (invoiceData, appearanceOverride) => {
+    const pdf = await generateInvoicePdf(invoiceData, true, appearanceOverride);
     const pdfBlob = pdf.output('blob');
     const url = URL.createObjectURL(pdfBlob);
 
@@ -1195,8 +1201,8 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
     window.location.href = `mailto:${recipient}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   };
 
-  const downloadInvoicePdf = async (invoiceData, downloadWindow = window) => {
-    const pdf = await generateInvoicePdf(invoiceData);
+  const downloadInvoicePdf = async (invoiceData, downloadWindow = window, appearanceOverride) => {
+    const pdf = await generateInvoicePdf(invoiceData, true, appearanceOverride);
     const url = URL.createObjectURL(pdf.output('blob'));
     const link = downloadWindow.document.createElement('a');
     const safeInvoiceNo = String(invoiceData.invoiceNo || 'invoice')
@@ -1210,6 +1216,9 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
   };
 
   const openInvoiceWindow = (invoiceData) => {
+    const invoiceAppearance = readInvoiceAppearance();
+    const templateClassName = getInvoiceTemplateClassName(invoiceAppearance);
+    const appearanceCssVariables = getInvoicePreviewCssVariables(invoiceAppearance);
     const previewWindow = window.open('', '_blank');
     if (!previewWindow) {
       alert('Please allow pop-ups to view the generated invoice preview.');
@@ -1285,11 +1294,11 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
       `;
     }).join('');
 
-    previewWindow.shareInvoiceViaWhatsApp = async () => shareInvoiceViaWhatsApp(invoiceData, previewWindow);
-    previewWindow.shareInvoiceViaEmail = async () => shareInvoiceViaEmail(invoiceData);
+    previewWindow.shareInvoiceViaWhatsApp = async () => shareInvoiceViaWhatsApp(invoiceData, previewWindow, invoiceAppearance);
+    previewWindow.shareInvoiceViaEmail = async () => shareInvoiceViaEmail(invoiceData, invoiceAppearance);
     previewWindow.downloadInvoicePdf = async () => {
       try {
-        await downloadInvoicePdf(invoiceData, previewWindow);
+        await downloadInvoicePdf(invoiceData, previewWindow, invoiceAppearance);
       } catch (error) {
         logger.error('Invoice PDF download failed', error);
         previewWindow.alert('Unable to download the invoice PDF. Please try again.');
@@ -1310,8 +1319,11 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
           <meta name="viewport" content="width=device-width, initial-scale=1">
           <title>Invoice ${safeInvoiceNo}</title>
           <style>
+            ${appearanceCssVariables}
+
+            ${INVOICE_PREVIEW_TEMPLATE_STYLES}
+
             :root {
-              --invoice-green: #1b8d54;
               --invoice-dark: #0f172a;
               --invoice-gray: #475569;
               --invoice-border: #e2e8f0;
@@ -1733,7 +1745,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
           </style>
         </head>
         <body>
-          <div class="invoice-shell">
+          <div class="invoice-shell ${templateClassName}">
             <div class="invoice-header-band">
               <div class="invoice-header-grid">
                 <div>

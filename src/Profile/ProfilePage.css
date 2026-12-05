@@ -412,6 +412,18 @@
     padding: 12px;
   }
 
+  .profile-tabs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
+    gap: 6px;
+  }
+
+  .profile-tab {
+    min-width: 0;
+    padding: 9px 6px;
+    overflow-wrap: anywhere;
+  }
+
   .profile-avatar-section,
   .profile-card {
     padding: 20px 16px;

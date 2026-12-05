@@ -963,6 +963,10 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
                   <span className="menu-item-icon">👤</span>
                   <span className="menu-item-label">Profile</span>
                 </button>
+                <button className="menu-item" onClick={() => handleQuickMenuAction('/profile?tab=invoice-appearance')}>
+                  <span className="menu-item-icon">⚙️</span>
+                  <span className="menu-item-label">Settings</span>
+                </button>
                 {canManageUsers && (
                   <button className="menu-item" onClick={() => handleQuickMenuAction('/profile?tab=integrations')}>
                     <span className="menu-item-icon">🔌</span>
