@@ -31,6 +31,7 @@ import AdminUsersPage from './Admin/AdminUsersPage.jsx';
 import AdminAuditLogsPage from './Admin/AdminAuditLogsPage.jsx';
 import { API_ENDPOINTS, apiFetch, refreshAccessToken, setAccessToken, getAccessToken, setUnauthorizedHandler, logoutRequest, clearAuthState, emitAuthLogout, emitAuthToast, getCurrentUserProfile, advanceAuthSessionRevision } from './Config/api.js';
 import { normalizeStoreRole, canAccessBilling, canAccessInventory, canAccessSellOrders, canAccessAdminPanel, canManageUsers, canAccessAudit, canAccessCashCollectionTickets, isCashCollectionSeller } from './Security/storeRoles.js';
+import { canWritePharmacyProcurement } from './Security/storeRoles.js';
 import logger from './utils/logger.js';
 
 const clearAuthStorage = () => {
@@ -412,6 +413,8 @@ const AppRoutes = () => {
   const canOpenCashTickets = canAccessCashCollectionTickets(role);
   const isCashSeller = isCashCollectionSeller(role);
   const canOpenInventory = canAccessInventory(role);
+  const canOpenSupplierLedger = canOpenBilling
+    || (pharmacyInventoryEnabled && canWritePharmacyProcurement(role));
   const canOpenSellOrders = canAccessSellOrders(role);
   const canOpenAudit = canAccessAudit(role);
   const canViewAdminPanel = canAccessAdminPanel(role);
@@ -446,8 +449,9 @@ const AppRoutes = () => {
       <Route path="/dashboard" element={isAuthenticated ? (canAccessAdminPanel(role) ? <Navigate to="/admin/dashboard" replace /> : isCashSeller ? <Suspense fallback={<div className="loading-screen" role="status">Loading cash collections…</div>}><PaymentCollectionPage /></Suspense> : pharmacyProfileLoading ? pharmacyProfileLoadingScreen : <Dashboard username={user?.name || ''} onLogout={logoutUser} pharmacyInventoryEnabled={pharmacyInventoryEnabled} pharmacyProfileLoading={pharmacyProfileLoading} />) : <Navigate to="/login" replace />} />
       <Route path="/profile" element={isAuthenticated ? <ProfilePage username={user?.name || ''} onLogout={logoutUser} /> : <Navigate to="/login" replace />} />
       <Route path="/billing" element={isAuthenticated ? (canOpenBilling ? pharmacyProfileLoading ? pharmacyProfileLoadingScreen : <BillingPage pharmacyInventoryEnabled={pharmacyInventoryEnabled} /> : <Navigate to="/access-denied" state={{ from: '/billing', role }} replace />) : <Navigate to="/login" replace />} />
-      <Route path="/ledger" element={isAuthenticated ? ((canOpenBilling || canOpenInventory) ? <Suspense fallback={<div className="loading-screen" role="status">Loading ledgers…</div>}><LedgerHubPage allowedViews={[
+      <Route path="/ledger" element={isAuthenticated ? ((canOpenBilling || canOpenInventory || canOpenSupplierLedger) ? <Suspense fallback={<div className="loading-screen" role="status">Loading ledgers…</div>}><LedgerHubPage allowedViews={[
         ...(canOpenBilling ? ['sales', 'customer'] : []),
+        ...(canOpenSupplierLedger ? ['supplier'] : []),
         ...(canOpenInventory ? ['inventory'] : []),
       ]} /></Suspense> : <Navigate to="/access-denied" state={{ from: '/ledger', role }} replace />) : <Navigate to="/login" replace />} />
       <Route path="/inventory/report" element={isAuthenticated ? (canOpenInventory ? pharmacyProfileLoading ? pharmacyProfileLoadingScreen : pharmacyInventoryEnabled ? <InventoryPage pharmacyInventoryEnabled /> : <Suspense fallback={<div className="loading-screen" role="status">Loading inventory report…</div>}><InventoryReportPage /></Suspense> : <Navigate to="/access-denied" state={{ from: '/inventory/report', role }} replace />) : <Navigate to="/login" replace />} />

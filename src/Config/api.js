@@ -194,6 +194,8 @@ export const API_ENDPOINTS = {
   dashboardLegacy: `${API_BASE_URL}/api/dashboard`,
   customerLedger: `${API_BASE_URL}/api/customer-ledger`,
   customerLedgerExport: `${API_BASE_URL}/api/customer-ledger/export`,
+  supplierLedger: `${API_BASE_URL}/api/supplier-ledger`,
+  supplierLedgerExport: `${API_BASE_URL}/api/supplier-ledger/export`,
   salesLedger: `${API_BASE_URL}/api/sales/ledger`,
   metrics: `${API_BASE_URL}/api/metrics`,
   salesLastSixMonths: `${API_BASE_URL}/api/sales/last-six-months`,
