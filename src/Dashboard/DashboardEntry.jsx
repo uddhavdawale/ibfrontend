@@ -32,6 +32,7 @@ import {
   isBillingOnlyRole,
   isInventoryOnlyRole,
 } from '../Security/storeRoles';
+import { canWritePharmacyProcurement } from '../Security/storeRoles';
 
 const defaultMetrics = {
   salesToday: 0,
@@ -237,6 +238,8 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
   const isInventoryWritable = useMemo(() => canWriteInventory(currentRole), [currentRole]);
   const canOpenInventory = useMemo(() => canAccessInventory(currentRole), [currentRole]);
   const canOpenBilling = useMemo(() => canAccessBilling(currentRole), [currentRole]);
+  const canShowSupplierLedger = canOpenBilling
+    || (pharmacyInventoryEnabled && canWritePharmacyProcurement(currentRole));
   const canOpenSellOrders = useMemo(() => canAccessSellOrders(currentRole), [currentRole]);
   const canOpenAudit = useMemo(() => canAccessAudit(currentRole), [currentRole]);
   const canOpenAdvancedDashboard = useMemo(() => canViewAdvancedDashboard(currentRole), [currentRole]);
@@ -277,7 +280,7 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
     if (activeTab === 'billing' && !canShowBillingTab) setActiveTab(canShowDashboardTab ? 'dashboard' : 'inventory');
     if (activeTab === 'sell' && !canShowSellTab) setActiveTab(canShowDashboardTab ? 'dashboard' : 'billing');
     if (activeTab === 'payments' && !canShowPaymentReportTab) setActiveTab(canShowDashboardTab ? 'dashboard' : 'billing');
-    if (activeTab === 'ledger' && !canShowBillingTab && !canShowInventoryTab) {
+    if (activeTab === 'ledger' && !canShowBillingTab && !canShowInventoryTab && !canShowSupplierLedger) {
       setActiveTab(canShowDashboardTab ? 'dashboard' : 'billing');
     }
     if (activeTab === 'audit' && !canShowAuditTab) setActiveTab(canShowDashboardTab ? 'dashboard' : 'billing');
@@ -287,6 +290,7 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
     activeTab,
     canShowInventoryTab,
     canShowBillingTab,
+    canShowSupplierLedger,
     canShowSellTab,
     canShowPaymentReportTab,
     canShowAuditTab,
@@ -831,12 +835,13 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
             </Suspense>
           : <div className="chart-card top-sold-card"><div className="top-sold-empty">You do not have access to payment reports.</div></div>;
       case 'ledger':
-        return (canShowBillingTab || canShowInventoryTab)
+        return (canShowBillingTab || canShowInventoryTab || canShowSupplierLedger)
           ? <Suspense fallback={<div className="loading-screen" role="status">Loading ledgers…</div>}>
               <LedgerHubPage
                 onBackToDashboard={() => setActiveTab('dashboard')}
                 allowedViews={[
                   ...(canShowBillingTab ? ['sales', 'customer'] : []),
+                  ...(canShowSupplierLedger ? ['supplier'] : []),
                   ...(canShowInventoryTab ? ['inventory'] : []),
                 ]}
               />
@@ -1058,7 +1063,7 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
               </button>
             )}
 
-            {(canShowBillingTab || canShowInventoryTab) && (
+            {(canShowBillingTab || canShowInventoryTab || canShowSupplierLedger) && (
               <button className={`nav-item ${activeTab === 'ledger' ? 'active' : ''}`} onClick={() => setActiveTab('ledger')}>
                 <span className="nav-icon">📒</span>
                 <span>Ledgers</span>
