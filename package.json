@@ -7,9 +7,11 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint . --ext js,jsx --report-unused-disable-directives --max-warnings 0",
+    "test": "node --test src/utils/pharmacyUnits.test.js src/modules/retailProcurement/retailProcurementUtils.test.js src/utils/sensitiveFieldEncryption.test.js src/modules/supplierLedger/supplierLedgerUtils.test.js src/modules/invoiceTemplates/invoiceTemplatePreferences.test.js src/modules/offers/offerGeneratorUtils.test.js src/modules/suppliers/supplierDirectoryUtils.test.js src/GSTFiling/gstr1WorkingPaper.test.js src/utils/cryptoUtil.test.js",
     "test:invoice-templates": "node --test src/modules/invoiceTemplates/invoiceTemplatePreferences.test.js",
+    "test:inventory-upload": "node --test src/modules/inventoryUpload/inventoryUploadService.test.js",
     "preview": "vite preview",
-    "start": "vite start"
+    "start": "vite"
   },
   "dependencies": {
     "firebase": "^12.5.0",

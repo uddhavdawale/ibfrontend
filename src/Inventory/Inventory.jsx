@@ -5,23 +5,34 @@ import './InventoryPage.css';
 import { API_ENDPOINTS, apiFetch } from '../Config/api';
 import logger from '../utils/logger';
 import InventoryUploadDialog from '../modules/inventoryUpload/InventoryUploadDialog';
-import { canWriteInventory, getCurrentUserRole } from '../Security/storeRoles';
+import { canAccessRetailInventoryHistory, canWriteInventory, getCurrentUserRole } from '../Security/storeRoles';
+import { formatQuantityWithUnit, getApiErrorMessage, getProductUnitConfiguration } from '../utils/pharmacyUnits.js';
 
 const MedicalInventoryPage = React.lazy(() => import('../modules/medicalInventory/MedicalInventoryPage'));
 
 const exportInventoryData = (items, format = 'csv') => {
+  const exportText = (value) => {
+    const text = String(value ?? '');
+    return format === 'csv' && /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
+  };
   const rows = items.map((item) => ({
-    Id: item.id,
-    Product: item.name,
-    Category: item.category || 'General',
-    HSN_SAC: item.hsnSac || item.hsn || item.sku || '-',
-    MRP: Number(item.mrp || 0),
-    Quantity: Number(item.quantity || 0),
-    Min_Stock: Number(item.minStock || 0),
-    Selling_Price: Number(item.price || 0),
+    Item: exportText(item.name || item.product || ''),
+    SKU: exportText(item.sku || item.code || ''),
+    'HSN/SAC': exportText(item.hsnSac || item.hsn || item.hsnCode || item.sku || item.code || ''),
+    'MRP/ Item': Number(item.mrp ?? item.mrpAmount ?? item.price ?? 0),
+    QTY: Number(item.quantity ?? item.stock ?? item.qty ?? 0),
+    'Inventory Unit': exportText(item.inventoryUnit || item.unit || 'unit'),
+    'Purchase Unit': exportText(item.purchaseUnit || item.unit || item.inventoryUnit || 'unit'),
+    'Units Per Purchase Unit': Number(item.unitsPerPurchaseUnit || 1),
+    Set: exportText(item.set || item.purchaseUnit || item.unit || '1'),
+    'Price/QTY': Number(item.price ?? item.sellingPrice ?? item.salePrice ?? item.unitPrice ?? 0),
+    'PO Number': exportText(item.poNumber || ''),
+    'Min Stock': Number(item.minStock ?? item.minimumStock ?? 0),
+    Category: exportText(item.category || item.categoryName || item.group || 'General'),
   }));
 
-  const worksheet = XLSX.utils.json_to_sheet(rows);
+  const headers = Object.keys(rows[0] || {});
+  const worksheet = XLSX.utils.json_to_sheet(rows, { header: headers });
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'Inventory');
 
@@ -29,10 +40,35 @@ const exportInventoryData = (items, format = 'csv') => {
   XLSX.writeFile(workbook, `inventory-export.${fileExtension}`);
 };
 
-const MAX_EXPORT_ROWS = 500;
+const MAX_EXPORT_ROWS = 5000;
+const EXPORT_PAGE_SIZE = 100;
 const EXPORT_COOLDOWN_MS = 60 * 1000;
 
-const RetailInventoryPage = () => {
+const normalizeProductPage = (payload) => {
+  const data = payload?.data ?? payload;
+  const page = data?.page ?? data;
+  const rows = Array.isArray(data?.content)
+    ? data.content
+    : Array.isArray(page?.content)
+      ? page.content
+      : Array.isArray(data)
+        ? data
+        : null;
+  return { data, page, rows };
+};
+
+const normalizeProduct = (product) => ({
+  ...product,
+  category: product.category ?? product.categoryName ?? product.group ?? product.type ?? 'General',
+  hsnSac: product.hsnSac || product.hsn || product.hsnCode || product.sku || '',
+  mrp: Number(product.mrp ?? product.mrpAmount ?? product.maximumRetailPrice ?? product.maxRetailPrice ?? product.price ?? 0) || 0,
+  price: Number(product.price ?? product.sellingPrice ?? product.salePrice ?? product.unitPrice ?? 0) || 0,
+  quantity: Number(product.quantity ?? product.stock ?? product.qty ?? product.ItemQty ?? 0) || 0,
+  minStock: Number(product.minStock ?? product.minimumStock ?? 0) || 0,
+  ...getProductUnitConfiguration(product),
+});
+
+const RetailInventoryPage = ({ retailInventoryEnabled = false }) => {
   const navigate = useNavigate();
   
   const [products, setProducts] = useState([]);
@@ -44,15 +80,25 @@ const RetailInventoryPage = () => {
   const [currentPage, setCurrentPage] = useState(0);
   const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(false);
+  const [productsError, setProductsError] = useState('');
+  const [pageError, setPageError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const isSavingRef = useRef(false);
   const [showAddModal, setShowAddModal] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
+  const [productInventoryUnit, setProductInventoryUnit] = useState('unit');
+  const [productError, setProductError] = useState('');
   const [exportFormat, setExportFormat] = useState('csv');
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
   const [lastExportAt, setLastExportAt] = useState(0);
   const [role, setRole] = useState(() => getCurrentUserRole());
+  const productRequestIdRef = useRef(0);
+  const inventoryValueRequestIdRef = useRef(0);
+  const inventoryRefreshRef = useRef(null);
   const isInventoryWritable = canWriteInventory(role);
+  const canViewStockHistory = retailInventoryEnabled && canAccessRetailInventoryHistory(role);
   
   const PAGE_SIZE = 10;
 
@@ -64,7 +110,9 @@ const RetailInventoryPage = () => {
   
   const fetchProducts = async (page = currentPage, search = searchTerm) => {
     const requestedPage = normalizePage(page, 0);
+    const requestId = ++productRequestIdRef.current;
     setLoading(true);
+    setProductsError('');
     try {
       const params = new URLSearchParams({
         page: requestedPage.toString(),
@@ -73,45 +121,50 @@ const RetailInventoryPage = () => {
         sortBy: 'id',
         sortDir: 'desc'
       });
-      const response = await apiFetch(`${API_ENDPOINTS.products}?${params}`);
+      const response = await apiFetch(`${API_ENDPOINTS.products}?${params}`, { omitTenantId: true });
       if (!response.ok) {
-        throw new Error(`Could not load products (${response.status})`);
+        const errorPayload = await response.json().catch(() => ({}));
+        throw new Error(getApiErrorMessage(
+          response.status,
+          errorPayload?.message || errorPayload?.error || errorPayload?.data?.message,
+          'Products could not be loaded.',
+        ));
       }
-      const data = await response.json();
-      const pagePayload = data && typeof data === 'object' && 'page' in data ? data.page : data;
-      const pageNumber = normalizePage(pagePayload?.number ?? requestedPage, requestedPage);
+      const payload = await response.json();
+      const { page: pagePayload, rows } = normalizeProductPage(payload);
+      if (!Array.isArray(rows)) throw new Error('Product list returned an invalid page.');
+      if (requestId !== productRequestIdRef.current) return;
+      const pageNumber = normalizePage(pagePayload?.number ?? pagePayload?.pageNumber ?? requestedPage, requestedPage);
       const totalPages = normalizePage(pagePayload?.totalPages ?? 0, 0);
       const safeTotalPages = totalPages > 0 ? totalPages : 0;
-      const normalizedProducts = (Array.isArray(data.content) ? data.content : []).map((product) => ({
-        ...product,
-        category: product.category ?? product.categoryName ?? product.group ?? product.type ?? 'General',
-        hsnSac: product.hsnSac || product.hsn || product.hsnCode || product.sku || '',
-        mrp: Number(product.mrp ?? product.mrpAmount ?? product.maximumRetailPrice ?? product.maxRetailPrice ?? product.price ?? 0) || 0,
-        price: Number(product.price ?? product.sellingPrice ?? product.salePrice ?? product.unitPrice ?? 0) || 0,
-        quantity: Number(product.quantity ?? product.stock ?? product.qty ?? product.ItemQty ?? 0) || 0,
-        minStock: Number(product.minStock ?? product.minimumStock ?? 0) || 0,
-      }));
+      if (safeTotalPages > 0 && pageNumber >= safeTotalPages) {
+        return fetchProducts(safeTotalPages - 1, search);
+      }
+      const normalizedProducts = rows.map(normalizeProduct);
 
       setProducts(normalizedProducts);
       setTotalProducts(Number(pagePayload?.totalElements ?? normalizedProducts.length) || 0);
       setTotalPages(safeTotalPages);
-      setCurrentPage(Math.min(pageNumber, safeTotalPages > 0 ? safeTotalPages - 1 : 0));
+      setCurrentPage(pageNumber);
     } catch (error) {
+      if (requestId !== productRequestIdRef.current) return;
       logger.error('Product fetch failed', error);
       setProducts([]);
       setTotalProducts(0);
       setTotalPages(0);
       setCurrentPage(0);
+      setProductsError(error.message || 'Products could not be loaded. Retry to see current stock.');
     } finally {
-      setLoading(false);
+      if (requestId === productRequestIdRef.current) setLoading(false);
     }
   };
 
   const fetchInventoryValue = async () => {
+    const requestId = ++inventoryValueRequestIdRef.current;
     setInventoryValueLoading(true);
     setInventoryValueError('');
     try {
-      const response = await apiFetch(API_ENDPOINTS.inventoryValue);
+      const response = await apiFetch(API_ENDPOINTS.inventoryValue, { omitTenantId: true });
       if (!response.ok) {
         throw new Error(`Could not load inventory value (${response.status})`);
       }
@@ -120,21 +173,16 @@ const RetailInventoryPage = () => {
       if (!Number.isFinite(value)) {
         throw new Error('Inventory value API returned an invalid amount.');
       }
-      setInventoryValue(value);
+      if (requestId === inventoryValueRequestIdRef.current) setInventoryValue(value);
     } catch (error) {
+      if (requestId !== inventoryValueRequestIdRef.current) return;
       logger.error('Inventory value fetch failed', error);
       setInventoryValue(null);
       setInventoryValueError('Unable to load total inventory value.');
     } finally {
-      setInventoryValueLoading(false);
+      if (requestId === inventoryValueRequestIdRef.current) setInventoryValueLoading(false);
     }
   };
-  
-  useEffect(() => {
-    setRole(getCurrentUserRole());
-    fetchProducts();
-    fetchInventoryValue();
-  }, []);
   
   const handleSearch = (term) => {
     setSearchTerm(term);
@@ -155,10 +203,23 @@ const saveProduct = async (e, isEdit = false) => {
   e.preventDefault();
   if (!isInventoryWritable || isSavingRef.current) return;
 
+  const formData = new FormData(e.target);
+  const units = getProductUnitConfiguration({
+    inventoryUnit: formData.get('inventoryUnit'),
+    purchaseUnit: formData.get('purchaseUnit'),
+    unitsPerPurchaseUnit: formData.get('unitsPerPurchaseUnit'),
+  });
+  if (!String(formData.get('inventoryUnit') || '').trim()
+    || !String(formData.get('purchaseUnit') || '').trim()
+    || !Number.isSafeInteger(Number(formData.get('unitsPerPurchaseUnit')))
+    || Number(formData.get('unitsPerPurchaseUnit')) <= 0) {
+    setProductError('Choose the stock unit and purchase unit, then enter how many stock units are in one purchase unit. The number must be a positive whole number.');
+    return;
+  }
+
   isSavingRef.current = true;
   setIsSaving(true);
-  const formData = new FormData(e.target);
-
+  setProductError('');
   const product = {
     name: formData.get('name'),
     category: String(formData.get('category') || '').trim() || 'General',
@@ -167,6 +228,7 @@ const saveProduct = async (e, isEdit = false) => {
     quantity: parseInt(formData.get('quantity') || 0),
     minStock: parseInt(formData.get('minStock') || 0),
     price: parseFloat(formData.get('price') || 0),
+    ...units,
   };
 
   try {
@@ -180,17 +242,26 @@ const saveProduct = async (e, isEdit = false) => {
       headers: {
         'Content-Type': 'application/json',
       },
+      omitTenantId: true,
       body: JSON.stringify(product),
     });
 
     if (!response.ok) {
-      logger.warn('Product save rejected', { status: response.status });
-      alert(`Save failed: ${response.status}`);
+      const payload = await response.json().catch(() => ({}));
+      if (isEdit && [400, 409].includes(response.status)) {
+        setProductInventoryUnit(editingItem?.inventoryUnit || 'unit');
+      }
+      setProductError(getApiErrorMessage(
+        response.status,
+        payload?.message || payload?.error || payload?.data?.message,
+        'Product could not be saved.',
+      ));
       return;
     }
 
     setShowAddModal(false);
     setEditingItem(null);
+    setProductError('');
     e.target.reset();
 
     await Promise.all([
@@ -199,7 +270,7 @@ const saveProduct = async (e, isEdit = false) => {
     ]);
   } catch (error) {
     logger.error('Product save failed', error);
-    alert('Save failed');
+    setProductError(error.message || 'Product could not be saved.');
   } finally {
     isSavingRef.current = false;
     setIsSaving(false);
@@ -209,20 +280,36 @@ const saveProduct = async (e, isEdit = false) => {
   const deleteItem = async (id) => {
     if (!isInventoryWritable) return;
     if (confirm('Delete product?')) {
-      const response = await apiFetch(API_ENDPOINTS.productById(id), {
-        method: 'DELETE',
-      });
-      if (!response.ok) throw new Error(`Delete failed (${response.status})`);
-      await Promise.all([
-        fetchProducts(currentPage, searchTerm),
-        fetchInventoryValue(),
-      ]);
+      setPageError('');
+      try {
+        const response = await apiFetch(API_ENDPOINTS.productById(id), {
+          method: 'DELETE',
+          omitTenantId: true,
+        });
+        if (!response.ok) {
+          const payload = await response.json().catch(() => ({}));
+          throw new Error(getApiErrorMessage(
+            response.status,
+            payload?.message || payload?.error || payload?.data?.message,
+            'Product could not be deleted.',
+          ));
+        }
+        await Promise.all([
+          fetchProducts(currentPage, searchTerm),
+          fetchInventoryValue(),
+        ]);
+      } catch (error) {
+        logger.error('Product delete failed', error);
+        setPageError(error.message || 'Product could not be deleted.');
+      }
     }
   };
   
   const editItem = (item) => {
     if (!isInventoryWritable) return;
     setEditingItem(item);
+    setProductInventoryUnit(item.inventoryUnit || 'unit');
+    setProductError('');
     setShowAddModal(true);
   };
 
@@ -233,21 +320,87 @@ const saveProduct = async (e, isEdit = false) => {
     setShowUploadModal(false);
   };
 
-  const handleInventoryExport = () => {
+  const fetchAllProductsForExport = async (search) => {
+    const allProducts = [];
+    let page = 0;
+    let expectedTotalPages = null;
+
+    while (page <= Math.ceil(MAX_EXPORT_ROWS / EXPORT_PAGE_SIZE)) {
+      const params = new URLSearchParams({
+        page: String(page),
+        size: String(EXPORT_PAGE_SIZE),
+        search: search || '',
+        sortBy: 'id',
+        sortDir: 'desc',
+      });
+      const response = await apiFetch(`${API_ENDPOINTS.products}?${params}`, { omitTenantId: true });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(getApiErrorMessage(
+          response.status,
+          payload?.message || payload?.error || payload?.data?.message,
+          'Inventory export failed while loading products.',
+        ));
+      }
+
+      const payload = await response.json();
+      const { page: pagePayload, rows } = normalizeProductPage(payload);
+      if (!Array.isArray(rows)) throw new Error('Product list returned an invalid page; export was stopped.');
+
+      const totalElements = Number(pagePayload?.totalElements);
+      const reportedPages = Number(pagePayload?.totalPages);
+      if (Number.isFinite(totalElements) && totalElements > MAX_EXPORT_ROWS) {
+        throw new Error(`This export contains more than ${MAX_EXPORT_ROWS} products. Refine the search and try again.`);
+      }
+      if (Number.isFinite(reportedPages) && reportedPages > 0) {
+        expectedTotalPages = reportedPages;
+        if (reportedPages * EXPORT_PAGE_SIZE > MAX_EXPORT_ROWS && totalElements === 0) {
+          throw new Error(`This export may exceed ${MAX_EXPORT_ROWS} products. Refine the search and try again.`);
+        }
+      }
+
+      allProducts.push(...rows.map(normalizeProduct));
+      if (allProducts.length > MAX_EXPORT_ROWS) {
+        throw new Error(`This export exceeds ${MAX_EXPORT_ROWS} products. Refine the search and try again.`);
+      }
+
+      if (expectedTotalPages !== null) {
+        if (page + 1 >= expectedTotalPages) return allProducts;
+      } else if (rows.length < EXPORT_PAGE_SIZE) {
+        return allProducts;
+      }
+
+      if (rows.length === 0) return allProducts;
+      page += 1;
+    }
+
+    throw new Error(`This export exceeds ${MAX_EXPORT_ROWS} products. Refine the search and try again.`);
+  };
+
+  const handleInventoryExport = async () => {
     const now = Date.now();
     if (now - lastExportAt < EXPORT_COOLDOWN_MS) {
       const waitSeconds = Math.ceil((EXPORT_COOLDOWN_MS - (now - lastExportAt)) / 1000);
-      alert(`Please wait ${waitSeconds}s before exporting again.`);
+      setExportError(`Please wait ${waitSeconds} seconds before exporting again.`);
       return;
     }
 
-    if (products.length > MAX_EXPORT_ROWS) {
-      alert(`Export is limited to ${MAX_EXPORT_ROWS} rows. Please refine your search first.`);
-      return;
+    setIsExporting(true);
+    setExportError('');
+    try {
+      const allProducts = await fetchAllProductsForExport(searchTerm);
+      if (allProducts.length === 0) {
+        setExportError('No products match the current search.');
+        return;
+      }
+      exportInventoryData(allProducts, exportFormat);
+      setLastExportAt(Date.now());
+    } catch (error) {
+      logger.error('Inventory export failed', error);
+      setExportError(error.message || 'Inventory export failed. Retry after checking your connection.');
+    } finally {
+      setIsExporting(false);
     }
-
-    exportInventoryData(products, exportFormat);
-    setLastExportAt(now);
   };
 
   const handleInventoryRefresh = async () => {
@@ -256,13 +409,25 @@ const saveProduct = async (e, isEdit = false) => {
       fetchInventoryValue(),
     ]);
   };
+  inventoryRefreshRef.current = handleInventoryRefresh;
+
+  useEffect(() => {
+    setRole(getCurrentUserRole());
+    fetchProducts();
+    fetchInventoryValue();
+  }, []);
+
+  useEffect(() => {
+    const refreshInventory = () => inventoryRefreshRef.current?.();
+    window.addEventListener('inventory:refresh', refreshInventory);
+    return () => window.removeEventListener('inventory:refresh', refreshInventory);
+  }, []);
 
   const lowStockProducts = products.filter(item => Number(item.quantity || 0) <= Number(item.minStock || 0));
-  const totalUnits = products.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
   const topCategories = Object.entries(
     products.reduce((acc, item) => {
       const category = item.category || item.group || 'General';
-      acc[category] = (acc[category] || 0) + Number(item.quantity || 0);
+      acc[category] = (acc[category] || 0) + 1;
       return acc;
     }, {})
   ).sort((a, b) => b[1] - a[1]).slice(0, 3);
@@ -304,13 +469,14 @@ const saveProduct = async (e, isEdit = false) => {
               className="export-select"
               value={exportFormat}
               onChange={(event) => setExportFormat(event.target.value)}
+              disabled={isExporting}
               aria-label="Choose export format"
             >
               <option value="csv">CSV</option>
               <option value="excel">Excel</option>
             </select>
-            <button className="add-btn secondary export-btn" onClick={handleInventoryExport}>
-              ⬇️ Export
+            <button className="add-btn secondary export-btn" onClick={handleInventoryExport} disabled={isExporting}>
+              {isExporting ? 'Exporting…' : '⬇️ Export all'}
             </button>
           </div>
           <button className="add-btn secondary" onClick={() => setShowUploadModal(true)} disabled={!isInventoryWritable}>
@@ -319,17 +485,28 @@ const saveProduct = async (e, isEdit = false) => {
           <button className="add-btn secondary" onClick={() => navigate('/inventory/report')}>
             Inventory Report
           </button>
-          <button className="add-btn primary" onClick={() => setShowAddModal(true)} disabled={!isInventoryWritable}>
+          <button className="add-btn primary" onClick={() => { setEditingItem(null); setProductInventoryUnit('unit'); setProductError(''); setShowAddModal(true); }} disabled={!isInventoryWritable}>
             ➕ Add Product
           </button>
         </div>
       </div>
 
+      {productsError && (
+        <div className="inventory-load-error" role="alert">
+          <span>{productsError}</span>
+          <button type="button" onClick={() => fetchProducts(currentPage, searchTerm)} disabled={loading}>
+            {loading ? 'Retrying…' : 'Retry'}
+          </button>
+        </div>
+      )}
+      {pageError && <p className="error-text" role="alert">{pageError}</p>}
+      {exportError && <p className="inventory-export-error" role="alert">{exportError}</p>}
+
       <div className="inventory-insights">
         <div className="insight-card">
-          <span className="insight-label">Total stock</span>
-          <strong>{totalUnits}</strong>
-          <small>Units available</small>
+          <span className="insight-label">Products in stock</span>
+          <strong>{products.filter((item) => Number(item.quantity || 0) > 0).length}</strong>
+          <small>Units are shown per product</small>
         </div>
         <div className="insight-card alert-card">
           <span className="insight-label">Low stock</span>
@@ -351,7 +528,7 @@ const saveProduct = async (e, isEdit = false) => {
         <div className="insight-card">
           <span className="insight-label">Top category</span>
           <strong>{topCategories[0]?.[0] || 'General'}</strong>
-          <small>{topCategories[0]?.[1] || 0} units</small>
+          <small>{topCategories[0]?.[1] || 0} products</small>
         </div>
       </div>
 
@@ -360,7 +537,7 @@ const saveProduct = async (e, isEdit = false) => {
           <h3>Retailer action queue</h3>
           <ul>
             {lowStockProducts.length > 0 ? lowStockProducts.slice(0, 4).map(item => (
-              <li key={item.id}><span>{item.name}</span><strong>{item.quantity} left</strong></li>
+              <li key={item.id}><span>{item.name}</span><strong>{formatQuantityWithUnit(item.quantity, item.inventoryUnit)} left</strong></li>
             )) : <li><span>All good</span><strong>Stock healthy</strong></li>}
           </ul>
         </div>
@@ -369,8 +546,8 @@ const saveProduct = async (e, isEdit = false) => {
           <h3>Category snapshot</h3>
           <ul>
             {topCategories.length > 0 ? topCategories.map(([category, count]) => (
-              <li key={category}><span>{category}</span><strong>{count} pcs</strong></li>
-            )) : <li><span>No data</span><strong>0 pcs</strong></li>}
+              <li key={category}><span>{category}</span><strong>{count} products</strong></li>
+            )) : <li><span>No data</span><strong>0 products</strong></li>}
           </ul>
         </div>
       </div>
@@ -385,10 +562,10 @@ const saveProduct = async (e, isEdit = false) => {
               <th>Product</th>
               <th>Category</th>
               <th>HSN/SAC</th>
-              <th>MRP</th>
-              <th>Qty</th>
-              <th>Min Stock</th>
-              <th>Price</th>
+              <th>MRP / sale unit</th>
+              <th>Quantity</th>
+              <th>Minimum stock</th>
+              <th>Price / sale unit</th>
               <th>Created</th>
               <th>Action</th>
             </tr>
@@ -402,9 +579,18 @@ const saveProduct = async (e, isEdit = false) => {
                 <td>{item.hsnSac || item.hsn || item.sku || '-'}</td>
                 <td>₹{Number(item.mrp || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
                 <td className={item.quantity < item.minStock ? 'alert' : ''}>
-                  {item.quantity} {item.quantity < item.minStock && '⚠️'}
+                  {formatQuantityWithUnit(item.quantity, item.inventoryUnit)} {item.quantity < item.minStock && '⚠️'}
+                  {canViewStockHistory && (
+                    <button
+                      type="button"
+                      className="inventory-history-link"
+                      onClick={() => navigate(`/retail/inventory/history?productId=${encodeURIComponent(item.id)}`)}
+                    >
+                      Stock history
+                    </button>
+                  )}
                 </td>
-                <td>{item.minStock || 0}</td>
+                <td>{formatQuantityWithUnit(item.minStock || 0, item.inventoryUnit)}</td>
                 <td>₹{item.price?.toLocaleString('en-IN', {minimumFractionDigits: 2})}</td>
                 <td>{item.createdAt ? new Date(item.createdAt).toLocaleDateString() : '-'}</td>
                 <td>
@@ -413,6 +599,12 @@ const saveProduct = async (e, isEdit = false) => {
                 </td>
               </tr>
             ))}
+            {!loading && !productsError && products.length === 0 && (
+              <tr><td className="inventory-empty-row" colSpan="10">No products match this inventory view.</td></tr>
+            )}
+            {loading && products.length === 0 && (
+              <tr><td className="inventory-empty-row" colSpan="10">Loading products…</td></tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -436,10 +628,19 @@ const saveProduct = async (e, isEdit = false) => {
               <input name="name" defaultValue={editingItem?.name || ''} placeholder="Product Name *" required />
               <input name="category" defaultValue={editingItem?.category || ''} placeholder="Category" />
               <input name="hsnSac" defaultValue={editingItem?.hsnSac || editingItem?.hsn || editingItem?.sku || ''} placeholder="HSN/SAC" />
-              <input name="mrp" type="number" step="0.01" defaultValue={editingItem?.mrp || ''} placeholder="MRP ₹" min="0" />
-              <input name="quantity" type="number" defaultValue={editingItem?.quantity || 0} placeholder="Quantity *" required min="0" />
-              <input name="minStock" type="number" defaultValue={editingItem?.minStock || ''} placeholder="Min Stock" min="0" />
-              <input name="price" type="number" step="0.01" defaultValue={editingItem?.price || ''} placeholder="Price ₹ *" required min="0" />
+              <label>Stock &amp; sale unit<input name="inventoryUnit" value={productInventoryUnit} onChange={(event) => setProductInventoryUnit(event.target.value)} maxLength="32" placeholder="e.g., piece" required /></label>
+              <label>Unit bought from supplier<input name="purchaseUnit" defaultValue={editingItem?.purchaseUnit || editingItem?.unit || 'unit'} maxLength="32" placeholder="e.g., box" required /></label>
+              <label>Stock units per purchase unit<input name="unitsPerPurchaseUnit" type="number" min="1" step="1" defaultValue={editingItem?.unitsPerPurchaseUnit ?? 1} placeholder="e.g., 12" required /></label>
+              <p className="unit-conversion-help" role="note">
+                <strong>Example:</strong> You buy 1 box of 12 pieces. Set the stock unit to <strong>piece</strong>,
+                the purchase unit to <strong>box</strong>, and enter <strong>12</strong>. If you buy pieces individually,
+                use <strong>piece</strong> for both units and enter <strong>1</strong>. Stock and prices use the stock unit.
+              </p>
+              <label>MRP per stock unit (₹)<input name="mrp" type="number" step="0.01" defaultValue={editingItem?.mrp || ''} min="0" /></label>
+              <label>Current stock ({editingItem?.inventoryUnit || editingItem?.unit || productInventoryUnit})<input name="quantity" type="number" defaultValue={editingItem?.quantity || 0} required min="0" step="1" /></label>
+              <label>Low-stock alert level ({editingItem?.inventoryUnit || editingItem?.unit || productInventoryUnit})<input name="minStock" type="number" defaultValue={editingItem?.minStock || ''} min="0" step="1" /></label>
+              <label>Your sale price per stock unit (₹)<input name="price" type="number" step="0.01" defaultValue={editingItem?.price || ''} required min="0" /></label>
+              {productError && <p className="error-text" role="alert">{productError}</p>}
               <div className="modal-actions">
                 <button type="button" className="btn cancel" onClick={() => setShowAddModal(false)}>Cancel</button>
                 <button type="submit" className="btn primary" disabled={isSaving}>
@@ -460,10 +661,10 @@ const saveProduct = async (e, isEdit = false) => {
   );
 };
 
-const InventoryPage = ({ pharmacyInventoryEnabled = false }) => (
+const InventoryPage = ({ pharmacyInventoryEnabled = false, medicalUnitsEnabled = false, retailInventoryEnabled = false }) => (
   pharmacyInventoryEnabled
-    ? <React.Suspense fallback={<div className="loading-screen" role="status">Loading pharmacy inventory…</div>}><MedicalInventoryPage /></React.Suspense>
-    : <RetailInventoryPage />
+    ? <React.Suspense fallback={<div className="loading-screen" role="status">Loading pharmacy inventory…</div>}><MedicalInventoryPage medicalUnitsEnabled={medicalUnitsEnabled} /></React.Suspense>
+    : <RetailInventoryPage retailInventoryEnabled={retailInventoryEnabled} />
 );
 
 export default InventoryPage;

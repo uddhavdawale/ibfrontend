@@ -2,11 +2,12 @@ import React, { useMemo, useState } from 'react';
 import './InventoryUploadDialog.css';
 import {
   MAX_PREVIEW_ROWS,
+  INVENTORY_TEMPLATE_COLUMNS,
   REQUIRED_INVENTORY_COLUMNS,
   getInventoryPreviewRows,
   parseInventorySheet,
-  uploadInventorySheet,
-} from './inventoryUploadService';
+} from './inventoryUploadParser';
+import { uploadInventorySheet } from './inventoryUploadService';
 
 const InventoryUploadDialog = ({ isOpen, onClose, onUploadSuccess }) => {
   const [selectedFile, setSelectedFile] = useState(null);
@@ -17,9 +18,10 @@ const InventoryUploadDialog = ({ isOpen, onClose, onUploadSuccess }) => {
   const [showSuccessDialog, setShowSuccessDialog] = useState(false);
 
   const headerText = useMemo(
-    () => REQUIRED_INVENTORY_COLUMNS.join('   |   '),
+    () => INVENTORY_TEMPLATE_COLUMNS.join('   |   '),
     []
   );
+  const requiredText = useMemo(() => REQUIRED_INVENTORY_COLUMNS.join(', '), []);
 
   const handleFileChange = async (event) => {
     const file = event.target.files?.[0];
@@ -42,7 +44,7 @@ const InventoryUploadDialog = ({ isOpen, onClose, onUploadSuccess }) => {
 
   const handleUpload = async () => {
     if (!selectedFile) {
-      setError('Please choose a CSV or Excel file first.');
+      setError('Please choose a CSV, Excel, or XML file first.');
       return;
     }
 
@@ -50,7 +52,7 @@ const InventoryUploadDialog = ({ isOpen, onClose, onUploadSuccess }) => {
       setLoading(true);
       setError('');
       const result = await uploadInventorySheet(selectedFile);
-      onUploadSuccess?.(result);
+      await onUploadSuccess?.(result);
       setShowSuccessDialog(true);
     } catch (uploadError) {
       setError(uploadError.message || 'Inventory upload failed.');
@@ -85,19 +87,25 @@ const InventoryUploadDialog = ({ isOpen, onClose, onUploadSuccess }) => {
         <div className="inventory-upload-header">
           <div>
             <p className="eyebrow">Bulk Import</p>
-            <h3>Upload Inventory Sheet</h3>
+            <h3>Import Retail Inventory</h3>
           </div>
           <button type="button" className="close-button" onClick={handleClose} aria-label="Close dialog">×</button>
         </div>
 
         <div className="upload-instructions">
-          <p>Use a CSV or Excel file with the following columns. SKU may be omitted when HSN/SAC is provided; it will be used as the SKU:</p>
+          <p>Upload CSV, Excel, or XML. Required columns: {requiredText}. SKU defaults to HSN/SAC when omitted.</p>
           <div className="column-template">{headerText}</div>
-          <p className="upload-hint">Aliases accepted: Product/Item, SKU/Product SKU, HSN/SAC, MRP/ Item, Qty, Min Stock, Set, Price/QTY. Category defaults to General and Set defaults to 1.</p>
+          <p className="upload-hint">
+            Quantity and minimum stock must be in the inventory unit. Prices are per inventory unit; no browser-side unit conversion is performed.
+            Unit columns default to unit/unit/1. Blank MRP uses the sale price. Duplicate SKUs are rejected.
+          </p>
+          <a className="inventory-sample-download" href="/samples/inventory.xml" download="inventory.xml">
+            Download XML sample
+          </a>
         </div>
 
         <label className="file-picker">
-          <input type="file" accept=".csv,.xls,.xlsx" onChange={handleFileChange} />
+          <input type="file" accept=".csv,.xls,.xlsx,.xml" onChange={handleFileChange} />
           <span>{selectedFile ? selectedFile.name : 'Choose file'}</span>
         </label>
 
@@ -121,7 +129,10 @@ const InventoryUploadDialog = ({ isOpen, onClose, onUploadSuccess }) => {
                     <th>SKU</th>
                     <th>HSN/SAC</th>
                     <th>MRP/ Item</th>
-                    <th>QTY</th>
+                    <th>On hand</th>
+                    <th>Inventory unit</th>
+                    <th>Purchase unit</th>
+                    <th>Units per purchase unit</th>
                     <th>Set</th>
                     <th>Price/QTY</th>
                     <th>PO Number</th>
@@ -137,6 +148,9 @@ const InventoryUploadDialog = ({ isOpen, onClose, onUploadSuccess }) => {
                       <td>{row.hsnSac || row.sku}</td>
                       <td>{row.mrp || row.price}</td>
                       <td>{row.qty}</td>
+                      <td>{row.inventoryUnit}</td>
+                      <td>{row.purchaseUnit}</td>
+                      <td>{row.unitsPerPurchaseUnit}</td>
                       <td>{row.set || '1'}</td>
                       <td>{row.pricePerQty || row.price}</td>
                       <td>{row.poNumber || ''}</td>

@@ -6,6 +6,7 @@ import { APP_CONFIG } from '../Config/appConfig';
 import { resolveMfaContext } from '../auth/mfa/mfaService';
 import logger from '../utils/logger';
 import { buildLoginRequest } from '../utils/cryptoUtil';
+import { stripSensitiveFieldsForStorage } from '../utils/sensitiveFieldEncryption.js';
 import { normalizeStoreRole } from '../Security/storeRoles';
 import ProductTour from '../modules/marketing/ProductTour';
 import { requestPasswordReset, resetPassword } from '../auth/passwordRecoveryService';
@@ -273,7 +274,7 @@ const handleSubmit = async (e) => {
         if (data.refreshToken) sessionStorage.setItem('refreshToken', data.refreshToken);
         else sessionStorage.removeItem('refreshToken');
         localStorage.setItem('username', username);
-        localStorage.setItem('user', JSON.stringify(resolvedUser));
+        localStorage.setItem('user', JSON.stringify(stripSensitiveFieldsForStorage(resolvedUser)));
         onLogin(resolvedUser);
         return;
       }

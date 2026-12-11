@@ -24,6 +24,37 @@ const fallbackAuditChecks = [
 
 const toStatusClass = (status) => String(status || '').trim().toLowerCase();
 
+const humanizeAuditValue = (value) => String(value || '')
+  .trim()
+  .replace(/[_-]+/g, ' ')
+  .replace(/\s+/g, ' ')
+  .replace(/\b\w/g, (letter) => letter.toUpperCase());
+
+const describeAuditAction = (action) => {
+  const normalized = String(action || '').trim().toUpperCase();
+  const knownActions = {
+    AUDIT_REPORT_VIEW: 'Viewed audit report',
+    ADMIN_ACTION: 'Performed admin action',
+    PAYMENT_RECEIVED: 'Received payment',
+    LOGIN: 'Signed in',
+    LOGOUT: 'Signed out',
+  };
+  return knownActions[normalized] || humanizeAuditValue(action) || 'Reviewed record';
+};
+
+const formatAuditTimestamp = (value) => {
+  if (!value) return { date: '', time: '—', dateTime: undefined };
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return { date: '', time: String(value), dateTime: undefined };
+  }
+  return {
+    date: new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(date),
+    time: new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(date),
+    dateTime: date.toISOString(),
+  };
+};
+
 const normalizeAuditStats = (payload) => {
   const source = payload?.stats || payload?.summary || payload?.data || [];
 
@@ -51,12 +82,19 @@ const normalizeAuditActivity = (payload) => {
   const source = payload?.items || payload?.events || payload?.activity || payload?.data || [];
 
   if (Array.isArray(source)) {
-    return source.map((entry) => ({
-      time: entry.event_timestamp || entry.time || entry.timestamp || '—',
-      user: entry.actor_user_id || entry.actor || entry.user || 'system',
-      action: entry.action_type || entry.action || entry.event || entry.description || 'Reviewed record',
-      status: entry.outcome || entry.status || 'Approved',
-    }));
+    return source.map((entry) => {
+      const actorId = entry.actor_user_id ?? entry.user_id ?? entry.userId;
+      return {
+        id: entry.audit_id ?? entry.id,
+        time: entry.event_timestamp || entry.time || entry.timestamp || '—',
+        user: entry.actor_name || entry.actor || entry.user || (actorId ? `User #${actorId}` : 'System'),
+        role: entry.actor_role || entry.role || '',
+        action: describeAuditAction(entry.action_type || entry.action || entry.event || entry.description),
+        target: [entry.resource_type, entry.resource_id].filter(Boolean).join(' · ') || '—',
+        detail: entry.detail || entry.metadata?.detail || '',
+        status: humanizeAuditValue(entry.outcome || entry.status || 'Success'),
+      };
+    });
   }
 
   return fallbackAuditActivity;
@@ -262,19 +300,35 @@ const AuditPage = () => {
           <div className="audit-table">
             <div className="audit-table__row audit-table__header">
               <span>Time</span>
-              <span>User</span>
+              <span>Who</span>
               <span>Action</span>
+              <span>Target</span>
               <span>Status</span>
             </div>
 
-            {activity.map((entry) => (
-              <div className="audit-table__row" key={`${entry.time}-${entry.user}-${entry.action}`}>
-                <span>{entry.time}</span>
-                <span>{entry.user}</span>
-                <span>{entry.action}</span>
-                <span className={`audit-status audit-status--${toStatusClass(entry.status)}`}>{entry.status}</span>
-              </div>
-            ))}
+            {activity.map((entry) => {
+              const timestamp = formatAuditTimestamp(entry.time);
+              return (
+                <div className="audit-table__row" key={entry.id ?? `${entry.time}-${entry.user}-${entry.action}`}>
+                  <time className="audit-time" data-label="When" dateTime={timestamp.dateTime}>
+                    <strong>{timestamp.date || entry.time}</strong>
+                    {timestamp.date && <span>{timestamp.time}</span>}
+                  </time>
+                  <div className="audit-actor" data-label="Who">
+                    <strong>{entry.user}</strong>
+                    {entry.role && <span>{humanizeAuditValue(entry.role)}</span>}
+                  </div>
+                  <div className="audit-action" data-label="Action">
+                    <strong>{entry.action}</strong>
+                    {entry.detail && <span>{entry.detail}</span>}
+                  </div>
+                  <span className="audit-target" data-label="Target">{entry.target || '—'}</span>
+                  <div className="audit-result" data-label="Result">
+                    <span className={`audit-status audit-status--${toStatusClass(entry.status)}`}>{entry.status}</span>
+                  </div>
+                </div>
+              );
+            })}
 
             {!activity.length && (
               <div className="audit-table__empty">No recent activity available.</div>

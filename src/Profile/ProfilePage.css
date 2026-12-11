@@ -256,9 +256,48 @@
 }
 
 .shop-address-field textarea:focus,
+.shop-sensitive-fields input:focus-visible,
 .shop-document-field input:focus-visible {
   outline: 3px solid rgba(37, 99, 235, 0.2);
   border-color: #2563eb;
+}
+
+.shop-sensitive-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 16px;
+  margin-bottom: 24px;
+}
+
+.shop-sensitive-field {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.shop-sensitive-field label {
+  display: flex;
+  justify-content: space-between;
+  color: #1f2937;
+  font-weight: 600;
+}
+
+.shop-sensitive-field label span {
+  color: #64748b;
+  font-size: 0.85rem;
+  font-weight: 400;
+}
+
+.shop-sensitive-field input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  color: #1f2937;
+  background: #fff;
+  font: inherit;
 }
 
 .shop-documents-grid {
@@ -398,6 +437,10 @@
   }
 
   .shop-documents-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .shop-sensitive-fields {
     grid-template-columns: 1fr;
   }
 

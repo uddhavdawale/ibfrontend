@@ -4,6 +4,13 @@ import { API_ENDPOINTS, apiFetch } from '../../Config/api';
 import { canWriteInventory, getCurrentUserRole } from '../../Security/storeRoles';
 import logger from '../../utils/logger';
 import createSecureIdempotencyKey from '../../utils/createSecureIdempotencyKey';
+import {
+  formatPackStock,
+  formatQuantityWithUnit,
+  getApiErrorMessage,
+  getInventoryUnit,
+  getProductUnitConfiguration,
+} from '../../utils/pharmacyUnits';
 import './MedicalInventoryPage.css';
 
 const PAGE_SIZE = 50;
@@ -20,7 +27,11 @@ const readResponse = async (response, action) => {
     }
   }
   if (!response.ok) {
-    const error = new Error(payload?.message || payload?.error || `${action} failed (${response.status})`);
+    const error = new Error(getApiErrorMessage(
+      response.status,
+      payload?.message || payload?.error || payload?.data?.message,
+      `${action} failed (${response.status})`,
+    ));
     error.status = response.status;
     throw error;
   }
@@ -102,7 +113,7 @@ const getBatchStatus = (batch) => {
   return { label: 'Saleable', tone: 'success' };
 };
 
-const MedicalInventoryPage = () => {
+const MedicalInventoryPage = ({ medicalUnitsEnabled = false }) => {
   const navigate = useNavigate();
   const canWrite = canWriteInventory(getCurrentUserRole());
   const [alerts, setAlerts] = useState(null);
@@ -156,6 +167,9 @@ const MedicalInventoryPage = () => {
   const [targetBatch, setTargetBatch] = useState(null);
   const [saving, setSaving] = useState(false);
   const [products, setProducts] = useState([]);
+  const [selectedReceiptProductId, setSelectedReceiptProductId] = useState('');
+  const [selectedReceiptProduct, setSelectedReceiptProduct] = useState(null);
+  const [newInventoryUnit, setNewInventoryUnit] = useState('unit');
   const [productSearch, setProductSearch] = useState('');
   const [productError, setProductError] = useState('');
   const batchRequestIdRef = useRef(0);
@@ -360,6 +374,9 @@ const MedicalInventoryPage = () => {
         logger.error('Pharmacy receipt product search failed', error);
         if (active) {
           setProducts([]);
+          setSelectedReceiptProductId('');
+          setSelectedReceiptProduct(null);
+          setNewInventoryUnit('unit');
           setProductError(error.message || 'Unable to search the product catalog.');
         }
       }
@@ -443,7 +460,7 @@ const MedicalInventoryPage = () => {
         return;
       }
       const confirmed = window.confirm(
-        `Write off ${quantity} unit${quantity === 1 ? '' : 's'} from ${getBatchName(targetBatch)} · ${targetBatch.batchNumber || 'batch'}? This cannot be undone.`,
+        `Write off ${formatQuantityWithUnit(quantity, getInventoryUnit(targetBatch))} from ${getBatchName(targetBatch)} · ${targetBatch.batchNumber || 'batch'}? This cannot be undone.`,
       );
       if (!confirmed) return;
       payload = { quantity, reason };
@@ -502,12 +519,36 @@ const MedicalInventoryPage = () => {
       const hsnSac = String(formData.get('hsnSac') || '').trim();
       const price = Number(formData.get('price'));
       const mrp = Number(formData.get('mrp'));
+      const units = getProductUnitConfiguration({
+        inventoryUnit: formData.get('inventoryUnit') ?? newInventoryUnit,
+        purchaseUnit: formData.get('purchaseUnit'),
+        unitsPerPurchaseUnit: formData.get('unitsPerPurchaseUnit'),
+      });
       if (!name || name.length > 150 || !Number.isFinite(price) || price <= 0
-        || !Number.isFinite(mrp) || mrp <= 0) {
-        setNotice('Enter a medicine name and valid selling price and MRP.');
+        || !Number.isFinite(mrp) || mrp <= 0
+        || (medicalUnitsEnabled && (
+          !String(formData.get('inventoryUnit') || '').trim()
+          || !String(formData.get('purchaseUnit') || '').trim()
+          || !Number.isSafeInteger(Number(formData.get('unitsPerPurchaseUnit')))
+          || Number(formData.get('unitsPerPurchaseUnit')) <= 0
+        ))) {
+        setNotice(medicalUnitsEnabled
+          ? 'Enter a medicine name, valid prices, the stock and supplier units, and how many stock units are in one supplier unit.'
+          : 'Enter a medicine name and valid selling price and MRP.');
         return;
       }
-      payload = { name, category, hsnSac, price, mrp, quantity: 0, minStock: 0 };
+      payload = {
+        name,
+        category,
+        hsnSac,
+        price,
+        mrp,
+        quantity: 0,
+        minStock: 0,
+        inventoryUnit: units.inventoryUnit,
+        purchaseUnit: units.purchaseUnit,
+        unitsPerPurchaseUnit: units.unitsPerPurchaseUnit,
+      };
     }
 
     let idempotencyKey;
@@ -577,7 +618,7 @@ const MedicalInventoryPage = () => {
                   ? 'Expired-stock disposal recorded.'
                   : operation === 'expiryAction'
                     ? 'Expiry follow-up action created.'
-                    : 'Medicine added with zero stock. Record a receipt to add a saleable batch.');
+                    : `Medicine added with zero stock. Record a receipt to add a saleable batch.${operation === 'product' && medicalUnitsEnabled ? ` Sale price and MRP are per ${newInventoryUnit}.` : ''}`);
       refreshInventory();
     } catch (error) {
       logger.error('Pharmacy inventory operation failed', error);
@@ -624,6 +665,7 @@ const MedicalInventoryPage = () => {
               : operation === 'expiryAction'
                 ? 'Create expiry follow-up'
                 : 'Add medicine';
+  const selectedStocktakeBatch = batches.find((batch) => String(batch.id) === String(stocktakeBatchId));
 
   return (
     <main className="pharmacy-inventory-page">
@@ -822,7 +864,10 @@ const MedicalInventoryPage = () => {
                         </td>
                         <td data-label="Batch">{batch.batchNumber || '—'}</td>
                         <td data-label="Expiry">{formatDate(batch.expiryDate)}</td>
-                        <td data-label="Available">{formatCount(batch.availableQuantity)}</td>
+                        <td data-label="Available">
+                          {formatQuantityWithUnit(batch.availableQuantity, getInventoryUnit(batch))}
+                          {formatPackStock(batch) && <small className="pharmacy-row-note">{formatPackStock(batch)}</small>}
+                        </td>
                         <td data-label="Sale status">
                           <span className={`pharmacy-status-pill ${status.tone}`}>{status.label}</span>
                         </td>
@@ -927,8 +972,8 @@ const MedicalInventoryPage = () => {
                         <small>{movement.batchNumber || movement.batch?.batchNumber || '—'}</small>
                       </td>
                       <td data-label="Movement">{movement.movementType || movement.type || '—'}</td>
-                      <td data-label="Quantity">{formatCount(movement.deltaQuantity ?? movement.quantityDelta ?? movement.quantityChange ?? movement.quantity ?? movement.signedQuantity)}</td>
-                      <td data-label="Balance after">{formatCount(movement.afterQuantity ?? movement.quantityAfter ?? movement.balanceAfter)}</td>
+                      <td data-label="Quantity">{formatQuantityWithUnit(movement.deltaQuantity ?? movement.quantityDelta ?? movement.quantityChange ?? movement.quantity ?? movement.signedQuantity, getInventoryUnit(movement))}</td>
+                      <td data-label="Balance after">{formatQuantityWithUnit(movement.afterQuantity ?? movement.quantityAfter ?? movement.balanceAfter, getInventoryUnit(movement))}</td>
                       <td data-label="Reason / reference">
                         <span>{movement.note || movement.reason || '—'}</span>
                         {(movement.referenceType || movement.referenceId) && (
@@ -970,7 +1015,7 @@ const MedicalInventoryPage = () => {
                   {heldReturns.map((item) => (
                     <tr key={item.id || item.batchId}>
                       <td><strong>{item.productName || item.product?.name || 'Medicine'}</strong><br /><small>{item.batchNumber || `Batch ${item.batchId}`}</small></td>
-                      <td>{formatCount(item.remainingQuantity ?? item.heldQuantity ?? item.availableQuantity)}</td>
+                      <td>{formatQuantityWithUnit(item.remainingQuantity ?? item.heldQuantity ?? item.availableQuantity, getInventoryUnit(item))}</td>
                       <td>{item.returnReference || item.originalReturnReference || item.referenceId || '—'}</td>
                       <td>{canWrite &&                       <button type="button" className="pharmacy-text-button" onClick={() => openOperation('release', {
                         ...item,
@@ -1017,9 +1062,9 @@ const MedicalInventoryPage = () => {
                   {replenishment.map((item) => (
                     <tr key={item.productId}>
                       <td><strong>{item.productName}</strong><br /><small>{item.sku || `Product ${item.productId}`}</small></td>
-                      <td>{formatCount(item.minimumStock)}</td>
-                      <td>{formatCount(item.saleableQuantity)}</td>
-                      <td>{formatCount(item.suggestedOrderQuantity)}</td>
+                      <td>{formatQuantityWithUnit(item.minimumStock, getInventoryUnit(item))}</td>
+                      <td>{formatQuantityWithUnit(item.saleableQuantity, getInventoryUnit(item))}</td>
+                      <td>{formatQuantityWithUnit(item.suggestedOrderQuantity, getInventoryUnit(item))}</td>
                       <td>
                         {item.reviewRequired
                           ? <span className="pharmacy-status-pill danger">Reconcile stock first</span>
@@ -1082,7 +1127,7 @@ const MedicalInventoryPage = () => {
                 <thead><tr><th>Date</th><th>Medicine / batch</th><th>Disposed</th><th>Method</th><th>Reference</th></tr></thead>
                 <tbody>
                   {expiredDisposals.map((item) => (
-                    <tr key={item.id}><td>{formatTimestamp(item.createdAt || item.disposedAt)}</td><td><strong>{item.productName || 'Medicine'}</strong><br /><small>{item.batchNumber || '—'}</small></td><td>{formatCount(item.disposedQuantity ?? item.quantity)}</td><td>{item.disposalMethod || '—'}</td><td>{item.disposalReference || '—'}</td></tr>
+                    <tr key={item.id}><td>{formatTimestamp(item.createdAt || item.disposedAt)}</td><td><strong>{item.productName || 'Medicine'}</strong><br /><small>{item.batchNumber || '—'}</small></td><td>{formatQuantityWithUnit(item.disposedQuantity ?? item.quantity, getInventoryUnit(item))}</td><td>{item.disposalMethod || '—'}</td><td>{item.disposalReference || '—'}</td></tr>
                   ))}
                   {!expiredDisposalsLoading && expiredDisposals.length === 0 && <tr><td className="pharmacy-empty-cell" colSpan="5">No expired-stock disposals have been recorded.</td></tr>}
                   {expiredDisposalsLoading && <tr><td className="pharmacy-empty-cell" colSpan="5">Loading disposal history…</td></tr>}
@@ -1168,7 +1213,16 @@ const MedicalInventoryPage = () => {
                   {productError && <p className="pharmacy-inline-error pharmacy-form-wide" role="alert">{productError}</p>}
                   <label className="pharmacy-form-wide">
                     <span>Product</span>
-                    <select name="productId" required defaultValue="">
+                    <select
+                      name="productId"
+                      required
+                      value={selectedReceiptProductId}
+                      onChange={(event) => {
+                        const nextProductId = event.target.value;
+                        setSelectedReceiptProductId(nextProductId);
+                        setSelectedReceiptProduct(products.find((product) => String(product.id ?? product.productId) === nextProductId) || null);
+                      }}
+                    >
                       <option value="" disabled>{products.length ? 'Select product' : 'Search for a product'}</option>
                       {products.map((product) => (
                         <option key={product.id ?? product.productId} value={product.id ?? product.productId}>
@@ -1186,11 +1240,11 @@ const MedicalInventoryPage = () => {
                     <input name="expiryDate" type="date" required />
                   </label>
                   <label>
-                    <span>Quantity received</span>
+                    <span>Quantity received ({getInventoryUnit(selectedReceiptProduct)})</span>
                     <input name="quantity" type="number" min="1" step="1" inputMode="numeric" required />
                   </label>
                   <label>
-                    <span>Purchase price per unit (optional)</span>
+                    <span>Purchase price per {getInventoryUnit(selectedReceiptProduct)} (optional)</span>
                     <input name="purchasePrice" type="number" min="0" step="0.01" inputMode="decimal" />
                   </label>
                   <label className="pharmacy-form-wide">
@@ -1211,7 +1265,7 @@ const MedicalInventoryPage = () => {
                     <input name="expiryDate" type="date" defaultValue={targetBatch?.expiryDate || ''} required />
                   </label>
                   <label>
-                    <span>Physically verified quantity</span>
+                    <span>Physically verified quantity ({getInventoryUnit(targetBatch)})</span>
                     <input name="quantity" type="number" min="1" step="1" inputMode="numeric" required />
                   </label>
                 </>
@@ -1220,7 +1274,7 @@ const MedicalInventoryPage = () => {
               {operation === 'writeoff' && (
                 <>
                   <label>
-                    <span>Quantity to write off</span>
+                    <span>Quantity to write off ({getInventoryUnit(targetBatch)})</span>
                     <input
                       name="quantity"
                       type="number"
@@ -1252,12 +1306,46 @@ const MedicalInventoryPage = () => {
                     <span>HSN / SAC or product code</span>
                     <input name="hsnSac" maxLength="80" autoComplete="off" />
                   </label>
+                  {medicalUnitsEnabled && (
+                    <>
+                      <label>
+                        <span>Unit you stock and sell (e.g., tablet, bottle, piece)</span>
+                        <input
+                          name="inventoryUnit"
+                          value={newInventoryUnit}
+                          onChange={(event) => setNewInventoryUnit(event.target.value)}
+                          required
+                        />
+                      </label>
+                      <label>
+                        <span>Unit on supplier invoice (e.g., strip, box, carton)</span>
+                        <input name="purchaseUnit" defaultValue="unit" placeholder="e.g., strip, box, carton" required />
+                      </label>
+                      <label>
+                        <span>Stock units per supplier unit (e.g., tablets per strip)</span>
+                        <input name="unitsPerPurchaseUnit" type="number" min="1" step="1" defaultValue="1" placeholder="e.g., 10" required />
+                      </label>
+                      <p className="pharmacy-modal-guidance pharmacy-form-wide" role="note">
+                        Count stock and set MRP/selling price using the stock-and-sale unit. Enter how many of those units come in one supplier pack. Use 1 when both units are the same.
+                      </p>
+                      <details className="pharmacy-unit-examples pharmacy-form-wide">
+                        <summary>Examples for common medical products</summary>
+                        <ul>
+                          <li><strong>Tablets or capsules:</strong> If dispensing individual tablets from a strip of 10, use tablet as the stock unit, strip as the supplier unit, and enter 10. If buying a box of 10 strips and selling tablets, enter 100. If selling strips, use strip as the stock unit and enter the number of strips in the box.</li>
+                          <li><strong>Liquid medicine:</strong> If selling whole bottles, use bottle as the stock unit and enter the number of bottles in a carton. If tracking and selling by mL, use mL as the stock unit, bottle as the supplier unit, and enter the bottle volume; prices must then be per mL.</li>
+                          <li><strong>Injections:</strong> If selling whole vials or ampoules, use vial or ampoule as the stock unit, box as the supplier unit, and enter the count in one box.</li>
+                          <li><strong>Creams or ointments:</strong> If selling whole tubes, use tube as the stock unit and enter tubes per box. If dispensing by gram, use g as the stock unit, tube as the supplier unit, and enter grams per tube; prices must then be per gram.</li>
+                          <li><strong>Medical supplies:</strong> For items sold individually, use piece or pair as the stock unit and box/carton as the supplier unit; enter the number of pieces or pairs. If sold as a sealed pack, use pack as the stock unit and enter 1 when the supplier unit is also a pack.</li>
+                        </ul>
+                      </details>
+                    </>
+                  )}
                   <label>
-                    <span>Selling price (₹)</span>
+                    <span>Selling price per {newInventoryUnit} (₹)</span>
                     <input name="price" type="number" min="0.01" step="0.01" inputMode="decimal" required />
                   </label>
                   <label>
-                    <span>MRP (₹)</span>
+                    <span>MRP per {newInventoryUnit} (₹)</span>
                     <input name="mrp" type="number" min="0.01" step="0.01" inputMode="decimal" required />
                   </label>
                 </>
@@ -1287,11 +1375,11 @@ const MedicalInventoryPage = () => {
                     </select>
                   </label>
                   <label>
-                    <span>System quantity before count</span>
+                    <span>System quantity before count ({getInventoryUnit(selectedStocktakeBatch)})</span>
                     <input name="expectedQuantity" type="number" min="0" step="1" value={stocktakeExpectedQuantity} readOnly required />
                   </label>
                   <label>
-                    <span>Physically counted quantity</span>
+                    <span>Physically counted quantity ({getInventoryUnit(selectedStocktakeBatch)})</span>
                     <input name="countedQuantity" type="number" min="0" step="1" required />
                   </label>
                   <label className="pharmacy-form-wide">
@@ -1340,7 +1428,7 @@ const MedicalInventoryPage = () => {
                     <input name="expiryDate" type="date" defaultValue={targetBatch?.expiryDate || ''} min={new Date().toISOString().slice(0, 10)} required />
                   </label>
                   <label>
-                    <span>Inspected quantity</span>
+                    <span>Inspected quantity ({getInventoryUnit(targetBatch)})</span>
                     <input name="quantity" type="number" min="1" max={targetBatch?.remainingQuantity ?? targetBatch?.availableQuantity} step="1" required />
                   </label>
                   <label className="pharmacy-form-wide">
@@ -1353,7 +1441,7 @@ const MedicalInventoryPage = () => {
               {operation === 'dispose' && (
                 <>
                   <label>
-                    <span>Quantity to dispose</span>
+                    <span>Quantity to dispose ({getInventoryUnit(targetBatch)})</span>
                     <input name="quantity" type="number" min="1" max={targetBatch?.availableQuantity} step="1" required />
                   </label>
                   <label>

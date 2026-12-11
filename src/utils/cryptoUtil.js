@@ -23,6 +23,18 @@ const pemToArrayBuffer = (pem) => {
   return bytes.buffer;
 };
 
+export async function deriveLoginKeyId(publicKeyPem) {
+  if (typeof window === 'undefined' || !window.crypto || !window.crypto.subtle) {
+    throw new Error('Web Crypto API is not available in this browser environment.');
+  }
+
+  const fingerprint = await window.crypto.subtle.digest('SHA-256', pemToArrayBuffer(publicKeyPem));
+  return arrayBufferToBase64(new Uint8Array(fingerprint))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
 export const getLoginPublicKeyPem = () => (
   import.meta.env.VITE_LOGIN_RSA_PUBLIC_KEY ||
   import.meta.env.VITE_AUTH_PUBLIC_KEY ||
@@ -77,10 +89,11 @@ export async function encryptLoginPayload(payloadObject) {
     rsaPublicKey,
     rawAesKey
   );
+  const keyId = await deriveLoginKeyId(publicKeyPem);
 
   return {
     scheme: 'rsa-aes-gcm-v1',
-    keyId: 'login-rsa-key',
+    keyId,
     timestamp: new Date().toISOString(),
     iv: arrayBufferToBase64(iv),
     encryptedKey: arrayBufferToBase64(new Uint8Array(encryptedAesKeyBuffer)),

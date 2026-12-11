@@ -10,6 +10,7 @@ import {
   readInvoiceAppearance,
 } from '../modules/invoiceTemplates/invoiceTemplatePreferences';
 import { INVOICE_PREVIEW_TEMPLATE_STYLES } from '../modules/invoiceTemplates/invoicePreviewTemplateStyles';
+import { applyOfferToCart } from '../modules/offers/offerGeneratorUtils.js';
 import { openWhatsAppChat } from '../utils/whatsapp';
 import createSecureIdempotencyKey from '../utils/createSecureIdempotencyKey';
 import {
@@ -37,6 +38,12 @@ import {
   MAHARASHTRA_TALUKAS_BY_DISTRICT,
 } from './maharashtraLocations';
 import { canWriteBilling, getCurrentUserRole } from '../Security/storeRoles';
+import {
+  formatQuantityWithUnit,
+  getApiErrorMessage,
+  getInventoryUnit,
+  getProductUnitConfiguration,
+} from '../utils/pharmacyUnits';
 import {
   findProductsByScannedCode,
   getProductCodes,
@@ -182,11 +189,12 @@ const getInvoiceBatchDetails = (item = {}) => {
       || ''
     ).trim();
     const expiryDate = formatMedicineDate(allocation.expiryDate || allocation.batch?.expiryDate);
-    const quantity = allocation.soldQuantity;
+    const quantity = allocation.soldQuantity ?? allocation.quantity;
+    const quantityUnit = allocation.quantityUnit || item.unit || item.inventoryUnit || 'unit';
     return [
       batchNumber && `Batch ${batchNumber}`,
       expiryDate && `Exp ${expiryDate}`,
-      Number.isFinite(Number(quantity)) && Number(quantity) > 0 ? `Qty ${quantity}` : '',
+      Number.isFinite(Number(quantity)) && Number(quantity) > 0 ? `Qty ${formatQuantityWithUnit(quantity, quantityUnit)}` : '',
     ].filter(Boolean).join(' · ');
   }).filter(Boolean);
   return details.join('; ');
@@ -218,8 +226,18 @@ const normalizeBillingProduct = (product) => {
     gstRateStatus: getProductGstRateStatus(product),
     stock: Number(product.quantity ?? product.stock ?? product.ItemQty ?? product.qty ?? 0) || 0,
     salesCount: Number(product.salesCount ?? product.soldQty ?? product.purchaseCount ?? product.popularity ?? 0) || 0,
+    ...getProductUnitConfiguration(product),
   };
 };
+const getBillingProductList = (payload) => (
+  Array.isArray(payload?.content)
+    ? payload.content
+    : Array.isArray(payload?.page?.content)
+      ? payload.page.content
+      : Array.isArray(payload)
+        ? payload
+        : []
+);
 
 const parseWhatsAppRequestedItems = (requestText, products, ignoreAggregateStock = false) => {
   const segments = String(requestText || '')
@@ -336,10 +354,15 @@ const LocationComboBox = ({ id, label, value, options, placeholder, onChange, di
   );
 };
 
-const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
+const BillingPage = ({
+  pharmacyInventoryEnabled = false,
+  offerToApply = null,
+  onOfferApplied,
+}) => {
   const navigate = useNavigate();
   const location = useLocation();
   const consumedOrderDraftRef = useRef('');
+  const consumedOfferRef = useRef(null);
   
   // POS State
   const [cart, setCart] = useState([]);
@@ -354,6 +377,10 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
   const [quantityDrafts, setQuantityDrafts] = useState({});
   const [cartPriceDrafts, setCartPriceDrafts] = useState({});
   const [cartNotice, setCartNotice] = useState('');
+  const [promoCodeInput, setPromoCodeInput] = useState('');
+  const [promoCodeError, setPromoCodeError] = useState('');
+  const [promoCodeApplying, setPromoCodeApplying] = useState(false);
+  const promoCodeInputRef = useRef(null);
   const [latestAddedProductId, setLatestAddedProductId] = useState(null);
   const cartItemsRef = useRef(null);
   const cartItemRefs = useRef(new Map());
@@ -361,6 +388,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
     name: '',
     phone: '',
     email: '',
+    gstin: '',
     address: '',
     state: '',
     district: '',
@@ -396,13 +424,14 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
   const [taxPriceMode, setTaxPriceMode] = useState(TAX_PRICE_MODES.EXCLUSIVE);
   const [issuerType, setIssuerType] = useState('STORE');
   const [paymentDialog, setPaymentDialog] = useState({ open: false, step: 'payment-check' });
+  const [paymentDialogError, setPaymentDialogError] = useState('');
   const [partialPaymentAmount, setPartialPaymentAmount] = useState('');
-  const [showPartialInvoiceAction, setShowPartialInvoiceAction] = useState(false);
   const [paymentScreenshot, setPaymentScreenshot] = useState(null);
   const [paymentScreenshotPreview, setPaymentScreenshotPreview] = useState('');
   const [paymentScreenshotError, setPaymentScreenshotError] = useState('');
   const paymentScreenshotInputRef = useRef(null);
   const invoiceSubmissionInProgressRef = useRef(false);
+  const invoiceIdempotencyRef = useRef(null);
   const markInvoiceRecoveryRequired = (generatedInvoiceNumber) => {
     const recoveryNumber = String(generatedInvoiceNumber || 'unknown');
     setInvoiceRecoveryInvoiceNo(recoveryNumber);
@@ -423,6 +452,9 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
   
   // Dynamic Products
   const [products, setProducts] = useState([]);
+  const [serverProductResults, setServerProductResults] = useState([]);
+  const [productSearchLoading, setProductSearchLoading] = useState(false);
+  const [productSearchError, setProductSearchError] = useState('');
   const [productLoadError, setProductLoadError] = useState('');
   const [shopProfile, setShopProfile] = useState(() => readStoredShopProfile());
   const [issuerProfileReady, setIssuerProfileReady] = useState(false);
@@ -524,26 +556,29 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
 
       for (const endpoint of productEndpoints) {
         response = await apiFetch(endpoint);
-        if (!response.ok) continue;
+        if (!response.ok) {
+          if (response.status === 401 || response.status === 403 || pharmacyInventoryEnabled) {
+            const payload = await response.json().catch(() => ({}));
+            throw new Error(getApiErrorMessage(
+              response.status,
+              payload?.message || payload?.error || payload?.data?.message,
+              `Products could not be loaded (${response.status}).`,
+            ));
+          }
+          continue;
+        }
         data = await response.json();
         break;
       }
 
-      if (!data || !response?.ok) throw new Error(`HTTP ${response?.status || 500}`);
+      if (!data || !response?.ok) throw new Error(`Products could not be loaded (${response?.status || 500}).`);
 
-      const productList = Array.isArray(data?.content)
-        ? data.content
-        : Array.isArray(data?.page?.content)
-          ? data.page.content
-          : Array.isArray(data)
-            ? data
-            : [];
-      const productsWithGst = productList.map(normalizeBillingProduct);
+      const productsWithGst = getBillingProductList(data).map(normalizeBillingProduct);
       setProducts(productsWithGst);
     } catch (error) {
       logger.error('Billing product fetch failed', error);
       setProducts([]);
-      setProductLoadError('Products and their HSN-based GST rates could not be loaded. Check your connection and retry.');
+      setProductLoadError(error.message || 'Products and their HSN-based GST rates could not be loaded. Check your connection and retry.');
     }
   }, [pharmacyInventoryEnabled]);
 
@@ -597,6 +632,45 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
     });
     return () => { active = false; };
   }, [refreshProducts]);
+
+  useEffect(() => {
+    const query = searchProduct.trim();
+    if (pharmacyInventoryEnabled || query.length < 2) {
+      setServerProductResults([]);
+      setProductSearchLoading(false);
+      setProductSearchError('');
+      return undefined;
+    }
+
+    let active = true;
+    setProductSearchLoading(true);
+    setProductSearchError('');
+    const timeoutId = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ page: '0', size: '30', search: query });
+        const response = await apiFetch(`${API_ENDPOINTS.products}?${params}`);
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(payload?.message || payload?.error || `Product search failed (${response.status}).`);
+        }
+        if (!active) return;
+        setServerProductResults(getBillingProductList(payload).map(normalizeBillingProduct));
+      } catch (error) {
+        if (active) {
+          setServerProductResults([]);
+          setProductSearchError(error.message || 'Could not search the full product catalog. Try again.');
+          logger.warn('Billing product search failed', error);
+        }
+      } finally {
+        if (active) setProductSearchLoading(false);
+      }
+    }, 250);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timeoutId);
+    };
+  }, [searchProduct, pharmacyInventoryEnabled]);
   
   // Filtered products - prioritize the most active / popular items at the top of billing catalog
   const getProductPriority = (product) => {
@@ -605,11 +679,19 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
     return Math.max(salesValue, stockValue);
   };
 
-  const filteredProducts = [...products]
-    .filter(p =>
-      p.name.toLowerCase().includes(searchProduct.toLowerCase()) ||
-      getProductCodes(p).some((code) => code.includes(normalizeBarcode(searchProduct)))
-    )
+  const normalizedProductSearch = searchProduct.trim().toLowerCase();
+  const normalizedBarcodeSearch = normalizeBarcode(searchProduct.trim());
+  const localFilteredProducts = products.filter(p =>
+      p.name.toLowerCase().includes(normalizedProductSearch) ||
+      getProductCodes(p).some((code) => code.includes(normalizedBarcodeSearch))
+  );
+  const filteredProductMap = new Map(
+    [...localFilteredProducts, ...serverProductResults.filter((product) => (
+      product.name.toLowerCase().includes(normalizedProductSearch)
+      || getProductCodes(product).some((code) => code.includes(normalizedBarcodeSearch))
+    ))].map((product) => [String(product.id), product]),
+  );
+  const filteredProducts = [...filteredProductMap.values()]
     .sort((a, b) => {
       const aValue = getProductPriority(a);
       const bValue = getProductPriority(b);
@@ -657,6 +739,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
           const matchPhone = String(entry?.phone || entry?.mobile || entry?.contactNumber || '').trim();
           const matchEmail = String(entry?.email || '').trim();
           const matchState = String(entry?.placeOfSupplyState || entry?.state || entry?.stateName || '').trim();
+          const matchGstin = String(entry?.gstNumber || entry?.gstin || entry?.gst || '').trim().toUpperCase();
           if (!matchName && !matchPhone) return acc;
           const key = `${matchName || 'Unknown'}|${matchPhone || ''}`;
           if (acc.some((item) => item.key === key)) return acc;
@@ -665,6 +748,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
             name: matchName || 'Unknown customer',
             phone: matchPhone,
             email: matchEmail,
+            gstin: matchGstin,
             state: matchState,
           });
           return acc;
@@ -704,6 +788,8 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
     ? []
     : [
       missingStoreGstRegistration && 'GST invoices require a valid GSTIN registered to this store.',
+      customer.gstin?.trim() && !isValidIndianGstin(customer.gstin.trim().toUpperCase())
+        && 'Enter a valid buyer GSTIN or leave the field blank for an unregistered buyer.',
       ...itemsMissingGstConfiguration.map((item) => `${item.name}: ${getGstConfigurationMessage(item)}.`),
       missingPlaceOfSupplyState && 'Select the buyer’s place-of-supply state.',
       missingIssuerState && ISSUER_STATE_CONFIGURATION_ERROR,
@@ -793,15 +879,8 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
       }
 
       const payload = await response.json();
-      const productList = Array.isArray(payload?.content)
-        ? payload.content
-        : Array.isArray(payload?.page?.content)
-          ? payload.page.content
-          : Array.isArray(payload)
-            ? payload
-            : [];
       const matches = findProductsByScannedCode(
-        productList.map(normalizeBillingProduct),
+        getBillingProductList(payload).map(normalizeBillingProduct),
         scannedCode,
       );
 
@@ -894,6 +973,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
       name: draftCustomer.name || '',
       phone: draftCustomer.phone || '',
       email: draftCustomer.email || '',
+      gstin: draftCustomer.gstin || draftCustomer.customerGstin || '',
       address: draftCustomer.address || draftCustomer.receiptAddress || '',
       state: normalizeIndianGstState(draftCustomer.state || draftCustomer.placeOfSupplyState),
       district: draftCustomer.district || '',
@@ -925,6 +1005,99 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
       ? `${matchedItems.length} WhatsApp/repeat order item${matchedItems.length === 1 ? '' : 's'} loaded`
       : 'Order loaded; select matching products from the catalog');
   }, [location.state, products, isBillingWritable, pharmacyInventoryEnabled]);
+
+  const applyPromoCode = useCallback(async (requestedCode) => {
+    const code = String(requestedCode || '').trim().toUpperCase();
+    if (!code) {
+      setPromoCodeError('Enter a promo code.');
+      return false;
+    }
+    if (!isBillingWritable) {
+      setPromoCodeError('Your role cannot apply promo codes to a bill.');
+      return false;
+    }
+    const existingCode = cartStateRef.current
+      .find((item) => item.appliedOffer?.promoCode)?.appliedOffer?.promoCode;
+    if (existingCode && existingCode !== code) {
+      setPromoCodeError('Remove the current offer before applying a different promo code.');
+      return false;
+    }
+
+    setPromoCodeApplying(true);
+    setPromoCodeError('');
+    try {
+      const response = await apiFetch(API_ENDPOINTS.offerValidate, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(payload?.message || payload?.detail || payload?.error || `Promo code could not be validated (${response.status}).`);
+      }
+      const offer = payload?.data || payload;
+      let offeredProduct = products.find((product) => String(product.id) === String(offer.productId));
+      if (!offeredProduct) {
+        if (offer.productId == null) {
+          throw new Error('This promo code is missing its eligible product. Ask the store to check the offer.');
+        }
+        const productResponse = await apiFetch(API_ENDPOINTS.productById(offer.productId));
+        const productPayload = await productResponse.json().catch(() => ({}));
+        if (!productResponse.ok) {
+          throw new Error(productPayload?.message || productPayload?.error || 'The promo product could not be loaded. Refresh products and try again.');
+        }
+        offeredProduct = normalizeBillingProduct(
+          productPayload?.data || productPayload?.product || productPayload,
+        );
+        if (String(offeredProduct.id) !== String(offer.productId)) {
+          throw new Error('The promo product could not be matched to this store’s catalog. Refresh products and try again.');
+        }
+        setProducts((currentProducts) => (
+          currentProducts.some((product) => String(product.id) === String(offeredProduct.id))
+            ? currentProducts
+            : [...currentProducts, offeredProduct]
+        ));
+      }
+      const result = applyOfferToCart(
+        cartStateRef.current,
+        offeredProduct,
+        { ...offer, promoCode: offer.code },
+        { allowOutOfStock: pharmacyInventoryEnabled },
+      );
+      if (!result.success) throw new Error(result.error);
+
+      setCartWithRef(result.cart);
+      setCartPriceDrafts((drafts) => {
+        const nextDrafts = { ...drafts };
+        delete nextDrafts[offeredProduct.id];
+        return nextDrafts;
+      });
+      setLatestAddedProductId(offeredProduct.id);
+      setPromoCodeInput(offer.code);
+      setPromoCodeError('');
+      setCartNotice(`${result.message} The code will be checked again when the invoice is saved.`);
+      return true;
+    } catch (validationError) {
+      setPromoCodeError(validationError.message || 'Promo code could not be applied.');
+      return false;
+    } finally {
+      setPromoCodeApplying(false);
+    }
+  }, [isBillingWritable, products, pharmacyInventoryEnabled]);
+
+  useEffect(() => {
+    if (!offerToApply || loading || consumedOfferRef.current === offerToApply) return;
+    consumedOfferRef.current = offerToApply;
+
+    if (!isBillingWritable) {
+      setCartNotice('Your role cannot apply offers to a bill.');
+      onOfferApplied?.();
+      return;
+    }
+
+    applyPromoCode(offerToApply.promoCode || offerToApply.code)
+      .finally(() => onOfferApplied?.());
+  }, [offerToApply, loading, isBillingWritable, applyPromoCode, onOfferApplied]);
   
   // Update quantity
   const updateQty = (id, qty) => {
@@ -974,13 +1147,41 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
       delete nextDrafts[productId];
       return nextDrafts;
     });
-    setCartWithRef((currentCart) => currentCart.map((item) =>
-      item.id === productId ? { ...item, price: roundedPrice } : item
-    ));
+    const removingPromo = cartStateRef.current.some(
+      (item) => item.id === productId && item.appliedOffer?.promoCode,
+    );
+    setCartWithRef((currentCart) => currentCart.map((item) => {
+      if (item.id !== productId) return item;
+      const updatedItem = { ...item, price: roundedPrice };
+      delete updatedItem.appliedOffer;
+      return updatedItem;
+    }));
+    if (removingPromo) setPromoCodeInput('');
+  };
+
+  const removeAppliedOffer = (productId) => {
+    if (!isBillingWritable) return;
+    setCartWithRef((currentCart) => currentCart.map((item) => {
+      if (item.id !== productId || !item.appliedOffer) return item;
+      const { appliedOffer, ...product } = item;
+      return { ...product, price: appliedOffer.originalPrice };
+    }));
+    setCartPriceDrafts((drafts) => {
+      const nextDrafts = { ...drafts };
+      delete nextDrafts[productId];
+      return nextDrafts;
+    });
+    setCartNotice('Offer removed and the original unit price restored.');
+    setPromoCodeInput('');
+    setPromoCodeError('');
   };
   
   const removeFromCart = (id) => {
     if (!isBillingWritable) return;
+    if (cartStateRef.current.some((item) => item.id === id && item.appliedOffer?.promoCode)) {
+      setPromoCodeInput('');
+      setPromoCodeError('');
+    }
     setCartWithRef(currentCart => currentCart.filter(item => item.id !== id));
     setCartPriceDrafts((drafts) => {
       const nextDrafts = { ...drafts };
@@ -1149,8 +1350,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
       });
       if (response.ok) return true;
 
-      const payload = await response.json().catch(() => ({}));
-      logger.warn('Customer profile due sync failed', { status: response.status, payload });
+      logger.warn('Customer profile due sync failed', { status: response.status });
       return false;
     } catch (error) {
       logger.warn('Customer profile due sync exception', { error: error.message || String(error) });
@@ -1249,6 +1449,15 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
     const safeCustomerState = escapeHtml(placeOfSupplyLabel);
     const safePaymentMethod = escapeHtml(invoiceData.paymentMethod || 'Cash');
     const safePaymentStatus = escapeHtml(invoiceData.paymentStatus);
+    const invoiceQuantityLabel = invoiceData.pharmacyInventoryEnabled
+      ? [...invoiceData.items.reduce((quantities, item) => {
+        const unit = item.unit || 'unit';
+        quantities.set(unit, (quantities.get(unit) || 0) + Number(item.qty || 0));
+        return quantities;
+      }, new Map())]
+        .map(([unit, quantity]) => formatQuantityWithUnit(quantity, unit))
+        .join(', ')
+      : invoiceData.items.reduce((sum, item) => sum + Number(item.qty || 0), 0);
     const invoiceRows = invoiceData.items.map((item, index) => {
       const amount = Number(item.price) * Number(item.qty);
       const enteredUnitPrice = Number(item.enteredPrice ?? item.price);
@@ -1262,14 +1471,16 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
       const batchDetails = pharmacyInventoryEnabled ? getInvoiceBatchDetails(item) : '';
       const safeBatchDetails = escapeHtml(batchDetails);
       const safeHsn = escapeHtml(item.hsn || '9999');
-      const safeQuantity = escapeHtml(item.qty);
+      const safeQuantity = escapeHtml(invoiceData.pharmacyInventoryEnabled
+        ? formatQuantityWithUnit(item.qty, item.unit || 'unit')
+        : item.qty);
       if (isNonGst) {
         return `
           <tr>
             <td>${index + 1}</td>
             <td>${safeItemName}${safeBatchDetails ? `<br><small>${safeBatchDetails}</small>` : ''}</td>
             <td>${safeQuantity}</td>
-            <td>₹${enteredUnitPrice.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+            <td>₹${enteredUnitPrice.toLocaleString('en-IN', { minimumFractionDigits: 2 })}${invoiceData.pharmacyInventoryEnabled ? `<br><small>per ${escapeHtml(item.unit || 'unit')}</small>` : ''}</td>
             <td>₹${taxableAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
             <td>₹${total.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
           </tr>
@@ -1285,7 +1496,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
           <td>${safeItemName}${safeBatchDetails ? `<br><small>${safeBatchDetails}</small>` : ''}</td>
           <td>${safeHsn}</td>
           <td>${safeQuantity}</td>
-          <td>₹${enteredUnitPrice.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
+          <td>₹${enteredUnitPrice.toLocaleString('en-IN', { minimumFractionDigits: 2 })}${invoiceData.pharmacyInventoryEnabled ? `<br><small>per ${escapeHtml(item.unit || 'unit')}</small>` : ''}</td>
           <td>₹${taxableAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</td>
           <td>${isNonGst ? 0 : escapeHtml(item.gst ?? item.gstRate ?? 0)}%</td>
           ${taxComponentCells}
@@ -1792,8 +2003,10 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
               </div>
 
               <div class="totals">
-                <div class="totals-row"><span>Total Qty</span><span>${invoiceData.items.reduce((sum, item) => sum + Number(item.qty || 0), 0)}</span></div>
+                <div class="totals-row"><span>Total Qty</span><span>${escapeHtml(invoiceQuantityLabel)}</span></div>
                 <div class="totals-row"><span>${!isNonGst && invoiceData.taxPricingMode === TAX_PRICE_MODES.INCLUSIVE ? 'Taxable Subtotal' : 'Subtotal'}</span><span>₹${invoiceData.subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>
+                ${invoiceData.promoCode ? `<div class="totals-row"><span>Promo code</span><span>${escapeHtml(invoiceData.promoCode)}</span></div>` : ''}
+                ${Number(invoiceData.promoDiscountAmount) > 0 ? `<div class="totals-row"><span>Promo savings (included above)</span><span>₹${Number(invoiceData.promoDiscountAmount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>` : ''}
                 ${invoiceData.billType === BILL_TYPES.NON_GST ? '' : `<div class="totals-row"><span>${invoiceData.taxPricingMode === TAX_PRICE_MODES.INCLUSIVE ? `${taxComponentType === 'IGST' ? 'IGST' : 'GST'} included` : `${taxComponentType === 'IGST' ? 'IGST' : 'GST'} Total`}</span><span>₹${invoiceData.gst.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>`}
                 <div class="totals-row grand"><span>Grand Total</span><span>₹${invoiceData.grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span></div>
               </div>
@@ -1886,6 +2099,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
       const payload = {
         customerName: customer.name || 'Walk-in Customer',
         customerPhone: customer.phone || '0000000000',
+        customerGstin: isGstBill ? customer.gstin.trim().toUpperCase() : undefined,
         customerAddress: receiptAddress,
         receiptAddress,
         customerState: placeOfSupplyState || '',
@@ -1907,6 +2121,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
         placeOfSupplyState: isGstBill ? placeOfSupplyState : undefined,
         issuerType,
         isGstInvoice: billType === BILL_TYPES.GST,
+        promoCode: cart.find((item) => item.appliedOffer?.promoCode)?.appliedOffer.promoCode || '',
         items: cart.map((item) => {
           const taxSummary = getItemTaxSummary(item, item.qty);
           const inclusivePrice = isGstBill && taxPriceMode === TAX_PRICE_MODES.INCLUSIVE;
@@ -1937,10 +2152,20 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
 
       logger.info('Submitting invoice to backend', { billType, issuerType, itemCount: cart.length });
       const invoiceEndpoint = billType === BILL_TYPES.NON_GST ? API_ENDPOINTS.nonGstInvoices : API_ENDPOINTS.invoices;
+      const requestFingerprint = JSON.stringify(payload);
+      if (invoiceIdempotencyRef.current?.fingerprint !== requestFingerprint) {
+        invoiceIdempotencyRef.current = {
+          fingerprint: requestFingerprint,
+          key: createSecureIdempotencyKey(),
+        };
+      }
       invoiceRequestStarted = true;
       const response = await apiFetch(invoiceEndpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': invoiceIdempotencyRef.current.key,
+        },
         body: JSON.stringify(payload),
       });
       invoiceResponseReceived = true;
@@ -1955,8 +2180,13 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
       }
 
       if (!response.ok) {
-        throw new Error(typeof result === 'string' ? result : (result?.message || result?.data?.message || 'Invoice save failed'));
+        throw new Error(getApiErrorMessage(
+          response.status,
+          typeof result === 'string' ? result : (result?.message || result?.data?.message || result?.error),
+          'Invoice save failed.',
+        ));
       }
+      invoiceIdempotencyRef.current = null;
 
       const savedInvoice = result?.invoice
         ?? result?.data?.invoice
@@ -2032,6 +2262,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
           const enteredPrice = Number(item.enteredPrice ?? item.price ?? cart[index].price);
           return {
             name: item.name ?? item.productName ?? cart[index].name,
+            unit: item.unit ?? cart[index].inventoryUnit ?? 'unit',
             pharmacyBatchAllocations: getItemPharmacyAllocations(item, cart[index]),
             hsn: item.hsn ?? item.hsnCode ?? item.hsnSac ?? cart[index].hsn,
             qty: Number(item.qty ?? item.quantity ?? cart[index].qty),
@@ -2050,6 +2281,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
           const serverItem = serverItems[index] || {};
           return {
             name: item.name,
+            unit: serverItem.unit ?? serverItem.inventoryUnit ?? item.inventoryUnit ?? getInventoryUnit(item),
             pharmacyBatchAllocations: getItemPharmacyAllocations(serverItem, item),
             hsn: item.hsn,
             qty: Number(item.qty) || 0,
@@ -2190,6 +2422,15 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
         subtotal: authoritativeSubtotal,
         gst: authoritativeGstAmount,
         grandTotal: authoritativeGrandTotal,
+        promoCode: savedInvoice?.promoCode
+          || cart.find((item) => item.appliedOffer?.promoCode)?.appliedOffer.promoCode
+          || '',
+        promoDiscountAmount: Number(savedInvoice?.promoDiscountAmount ?? cart.reduce(
+          (amount, item) => amount + (item.appliedOffer
+            ? Number(item.appliedOffer.discountAmount || 0) * Number(item.qty || 0)
+            : 0),
+          0,
+        )),
         pharmacyInventoryEnabled,
         items: authoritativeItems,
       };
@@ -2204,10 +2445,13 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
 
       await refreshProducts();
       setCartWithRef([]);
+      setPromoCodeInput('');
+      setPromoCodeError('');
       setCustomer({
         name: '',
         phone: '',
         email: '',
+        gstin: '',
         address: '',
         state: '',
         district: '',
@@ -2233,6 +2477,12 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
     if (paymentScreenshotInputRef.current) paymentScreenshotInputRef.current.value = '';
   };
 
+  useEffect(() => {
+    const refreshInventoryProducts = () => { refreshProducts(); };
+    window.addEventListener('pharmacy:inventory-changed', refreshInventoryProducts);
+    return () => window.removeEventListener('pharmacy:inventory-changed', refreshInventoryProducts);
+  }, [refreshProducts]);
+
   const generateInvoice = async () => {
     if (!isBillingWritable) {
       alert('Your role has read-only billing access.');
@@ -2248,6 +2498,16 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
 
     if (cart.length === 0) {
       alert('Add items to cart first!');
+      return;
+    }
+
+    const enteredPromoCode = promoCodeInput.trim().toUpperCase();
+    const appliedPromoCode = String(
+      cartStateRef.current.find((item) => item.appliedOffer?.promoCode)?.appliedOffer?.promoCode || '',
+    ).toUpperCase();
+    if (enteredPromoCode && enteredPromoCode !== appliedPromoCode) {
+      setPromoCodeError('Apply this code, or clear the field to create the bill without a discount.');
+      promoCodeInputRef.current?.focus();
       return;
     }
 
@@ -2275,21 +2535,21 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
     }
 
     clearPaymentScreenshot();
+    setPaymentDialogError('');
     setPaymentDialog({ open: true, step: 'payment-check' });
   };
 
   const handlePaymentDialogChoice = (paymentCollected) => {
+    setPaymentDialogError('');
     if (paymentCollected) {
       clearPaymentScreenshot();
       setPartialPaymentAmount('');
-      setShowPartialInvoiceAction(false);
       setPaymentDialog({ open: false, step: 'payment-check' });
       submitInvoice('paid');
       return;
     }
 
     setPartialPaymentAmount('');
-    setShowPartialInvoiceAction(false);
     setPaymentDialog({ open: true, step: 'pending-confirmation' });
   };
 
@@ -2297,38 +2557,24 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
     if (decision === 'cancel') {
       clearPaymentScreenshot();
       setPartialPaymentAmount('');
-      setShowPartialInvoiceAction(false);
+      setPaymentDialogError('');
       setPaymentDialog({ open: false, step: 'payment-check' });
       return;
     }
 
-    if (decision === 'partial-select') {
+    if (decision === 'partial') {
       const amount = Number(partialPaymentAmount);
       if (!Number.isFinite(amount) || amount <= 0) {
-        alert('Enter a valid partial payment amount before continuing.');
+        setPaymentDialogError('Enter an amount received greater than ₹0, or save this invoice as unpaid.');
         return;
       }
       if (amount > grandTotal) {
-        alert(`Partial payment cannot exceed the invoice total of ₹${grandTotal.toLocaleString()}.`);
-        return;
-      }
-      setShowPartialInvoiceAction(true);
-      return;
-    }
-
-    if (decision === 'partial-final') {
-      const amount = Number(partialPaymentAmount);
-      if (!Number.isFinite(amount) || amount <= 0) {
-        alert('Enter a valid partial payment amount before creating the final invoice.');
-        return;
-      }
-      if (amount > grandTotal) {
-        alert(`Partial payment cannot exceed the invoice total of ₹${grandTotal.toLocaleString()}.`);
+        setPaymentDialogError(`The amount received cannot exceed the bill total of ₹${grandTotal.toLocaleString()}.`);
         return;
       }
       clearPaymentScreenshot();
       setPartialPaymentAmount('');
-      setShowPartialInvoiceAction(false);
+      setPaymentDialogError('');
       setPaymentDialog({ open: false, step: 'payment-check' });
       submitInvoice('partial', amount);
       return;
@@ -2336,7 +2582,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
 
     clearPaymentScreenshot();
     setPartialPaymentAmount('');
-    setShowPartialInvoiceAction(false);
+    setPaymentDialogError('');
     setPaymentDialog({ open: false, step: 'payment-check' });
     submitInvoice('pending');
   };
@@ -2366,26 +2612,35 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
       </header>
 
       {paymentDialog.open && (
-        <div className="payment-dialog-overlay" onClick={() => setPaymentDialog({ open: false, step: 'payment-check' })}>
+        <div
+          className="payment-dialog-overlay"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setPaymentDialogError('');
+              setPaymentDialog({ open: false, step: 'payment-check' });
+            }
+          }}
+        >
           <div className="payment-dialog-box" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
             {paymentDialog.step === 'payment-check' ? (
               <>
                 <div className="payment-dialog-icon">💳</div>
-                <h3>Confirm payment status</h3>
-                <p>Has payment been collected for this sale?</p>
+                <h3>Finish this bill</h3>
+                <p>Choose whether payment has been received for this sale.</p>
                 <div className="payment-dialog-actions">
                   <button type="button" className="dialog-btn dialog-btn-secondary" onClick={() => handlePaymentDialogChoice(false)}>
-                    No, pending
+                    Not paid yet
                   </button>
                   <button type="button" className="dialog-btn dialog-btn-primary" onClick={() => handlePaymentDialogChoice(true)}>
-                    Yes, paid
+                    Paid in full
                   </button>
                 </div>
               </>
             ) : (
               <>
                 <div className="payment-dialog-icon warning">⚠️</div>
-                <h3>Pending payment</h3>
+                <h3>Payment not received yet</h3>
+                <p>Save the bill as unpaid, or enter an amount received to record a partial payment.</p>
 
                 <div className="partial-payment-customer-meta">
                   <div className="partial-payment-customer-name">
@@ -2397,44 +2652,46 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
                 </div>
 
                 <div className="partial-payment-field-wrap">
-                  <label htmlFor="partial-payment-amount" className="partial-payment-label">Amount received</label>
+                  <label htmlFor="partial-payment-amount" className="partial-payment-label">Amount received for a partial payment</label>
                   <input
                     id="partial-payment-amount"
                     type="number"
-                    min="0"
+                    min="0.01"
+                    max={grandTotal}
                     step="0.01"
                     inputMode="decimal"
                     className="partial-payment-input"
                     value={partialPaymentAmount}
                     onChange={(event) => {
                       setPartialPaymentAmount(event.target.value);
-                      setShowPartialInvoiceAction(false);
+                      setPaymentDialogError('');
                     }}
-                    placeholder={`Enter amount up to ₹${grandTotal.toLocaleString()}`}
+                    aria-describedby={paymentDialogError
+                      ? 'partial-payment-hint payment-dialog-error'
+                      : 'partial-payment-hint'}
+                    placeholder={`₹0.01–₹${grandTotal.toLocaleString()}`}
                   />
-                  <div className="partial-payment-hint">
+                  <div className="partial-payment-hint" id="partial-payment-hint">
                     {partialPaymentAmount && Number(partialPaymentAmount) > 0
-                      ? `Balance due: ₹${Math.max(grandTotal - Number(partialPaymentAmount), 0).toLocaleString()}`
-                      : `Total bill: ₹${grandTotal.toLocaleString()}`}
+                      ? `Balance after payment: ₹${Math.max(grandTotal - Number(partialPaymentAmount), 0).toLocaleString()}`
+                      : `Leave blank to save the ₹${grandTotal.toLocaleString()} bill as unpaid.`}
                   </div>
+                  {paymentDialogError && (
+                    <p className="payment-dialog-error" id="payment-dialog-error" role="alert">
+                      {paymentDialogError}
+                    </p>
+                  )}
                 </div>
 
                 <div className="payment-dialog-actions">
                   <button type="button" className="dialog-btn dialog-btn-secondary" onClick={() => handlePendingInvoiceDecision('cancel')}>
                     Cancel
                   </button>
-                  <button
-                    type="button"
-                    className="dialog-btn dialog-btn-primary"
-                    onClick={() => {
-                      if (showPartialInvoiceAction) {
-                        handlePendingInvoiceDecision('partial-final');
-                        return;
-                      }
-                      handlePendingInvoiceDecision('partial-select');
-                    }}
-                  >
-                    {showPartialInvoiceAction ? 'Create final invoice' : 'Partially paid'}
+                  <button type="button" className="dialog-btn dialog-btn-secondary" onClick={() => handlePendingInvoiceDecision('pending')}>
+                    Save as unpaid
+                  </button>
+                  <button type="button" className="dialog-btn dialog-btn-primary" onClick={() => handlePendingInvoiceDecision('partial')}>
+                    Create partial invoice
                   </button>
                 </div>
               </>
@@ -2520,6 +2777,15 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
                   {scannerTestNotice || 'Test mode is on. Scan a product; it will not be added to the cart.'}
                 </p>
               )}
+              {!pharmacyInventoryEnabled && productSearchLoading && (
+                <p className="product-search-feedback" role="status">Searching the full catalog…</p>
+              )}
+              {!pharmacyInventoryEnabled && productSearchError && (
+                <p className="product-search-feedback error" role="alert">{productSearchError}</p>
+              )}
+              {!pharmacyInventoryEnabled && normalizedProductSearch.length === 1 && (
+                <p className="product-search-feedback">Type at least 2 characters to search the full catalog.</p>
+              )}
             </div>
             <div className="products-grid">
               {productLoadError ? (
@@ -2529,6 +2795,8 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
                     Retry
                   </button>
                 </div>
+              ) : productSearchLoading && filteredProducts.length === 0 ? (
+                <div className="no-products" role="status">Searching products…</div>
               ) : filteredProducts.length > 0 ? (
                 filteredProducts.map(product => (
                   <div
@@ -2554,6 +2822,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
                       </div>
                       <p className="price-gst">
                         ₹{product.price.toLocaleString()}
+                        {pharmacyInventoryEnabled && <span className="medical-billing-unit-label"> per {getInventoryUnit(product)}</span>}
                         {isGstBill && (
                           hasValidGstConfiguration(product)
                             ? taxPriceMode === TAX_PRICE_MODES.INCLUSIVE
@@ -2562,7 +2831,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
                             : ` (${getGstConfigurationMessage(product)})`
                         )}
                         {Number(product.mrp ?? 0) > 0 && (
-                          <span className="mrp-tag"> | MRP ₹{Number(product.mrp).toLocaleString()}</span>
+                          <span className="mrp-tag"> | MRP ₹{Number(product.mrp).toLocaleString()}{pharmacyInventoryEnabled ? ` per ${getInventoryUnit(product)}` : ''}</span>
                         )}
                       </p>
                       <small>
@@ -2576,7 +2845,11 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
                   </div>
                 ))
               ) : (
-                <div className="no-products">No products found</div>
+                <div className="no-products">
+                  {normalizedProductSearch
+                    ? 'No matching product found. Try another name, SKU or barcode.'
+                    : 'No products found'}
+                </div>
               )}
             </div>
           </div>
@@ -2592,7 +2865,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
                   value={customer.name}
                   onChange={e => {
                     const nextValue = e.target.value;
-                    setCustomer({ ...customer, name: nextValue });
+                    setCustomer({ ...customer, name: nextValue, gstin: '' });
                     setCustomerSelectionLocked(false);
                     if (!nextValue.trim()) {
                       setCustomerSuggestions([]);
@@ -2613,6 +2886,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
                             name: suggestion.name,
                             phone: suggestion.phone || customer.phone,
                             email: suggestion.email || customer.email,
+                            gstin: suggestion.gstin || '',
                             address: suggestion.address || customer.address,
                             state: normalizeIndianGstState(suggestion.state) || customer.state,
                             district: suggestion.district || '',
@@ -2636,7 +2910,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
                 autoComplete="tel"
                 inputMode="tel"
                 value={customer.phone}
-                onChange={e => setCustomer({ ...customer, phone: e.target.value })}
+                onChange={e => setCustomer({ ...customer, phone: e.target.value, gstin: '' })}
                 className="input-field"
                 disabled={!isBillingWritable}
               />
@@ -2650,6 +2924,25 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
                 className="input-field"
                 disabled={!isBillingWritable}
               />
+              {isGstBill && (
+                <label className="place-of-supply-control" htmlFor="buyer-gstin">
+                  <span>Buyer GSTIN (required for B2B)</span>
+                  <input
+                    id="buyer-gstin"
+                    placeholder="15-character GSTIN"
+                    autoComplete="off"
+                    value={customer.gstin}
+                    onChange={(event) => setCustomer({
+                      ...customer,
+                      gstin: event.target.value.replace(/\s+/g, '').slice(0, 15).toUpperCase(),
+                    })}
+                    className="input-field"
+                    maxLength={15}
+                    disabled={!isBillingWritable}
+                  />
+                  <small>Enter the registered buyer’s GSTIN for B2B. Leave blank only for an unregistered B2C consumer.</small>
+                </label>
+              )}
               <label className="place-of-supply-control" htmlFor="place-of-supply-state">
                 <span>{isGstBill ? 'Place of supply *' : 'State (optional)'}</span>
                 <select
@@ -2739,7 +3032,64 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
         {/* Right: Cart + Payment */}
         <div className="billing-right" id="billing-cart">
           <div className="cart-section">
-            <h3>🛒 Cart ({cart.length} products · {cartQuantity} units)</h3>
+            <h3>🛒 Cart ({cart.length} products{pharmacyInventoryEnabled ? '' : ` · ${cartQuantity} units`})</h3>
+            <form
+              className="cart-promo-entry"
+              onSubmit={(event) => {
+                event.preventDefault();
+                applyPromoCode(promoCodeInput);
+              }}
+            >
+              <label htmlFor="billing-promo-code">Promo code (optional)</label>
+              <div className="cart-promo-controls">
+                <input
+                  id="billing-promo-code"
+                  type="text"
+                  ref={promoCodeInputRef}
+                  value={promoCodeInput}
+                  onChange={(event) => {
+                    setPromoCodeInput(event.target.value.toUpperCase());
+                    setPromoCodeError('');
+                  }}
+                  placeholder="Enter customer’s code"
+                  autoComplete="off"
+                  maxLength={32}
+                  disabled={!isBillingWritable || promoCodeApplying}
+                  aria-describedby={promoCodeError
+                    ? 'billing-promo-help billing-promo-error'
+                    : 'billing-promo-help'}
+                />
+                <button type="submit" disabled={!isBillingWritable || promoCodeApplying || !promoCodeInput.trim()}>
+                  {promoCodeApplying ? 'Checking…' : 'Apply code'}
+                </button>
+              </div>
+              <small id="billing-promo-help">
+                Have a code? Apply it here; its eligible item is added if needed. Leave blank to continue without a discount.
+              </small>
+              {promoCodeError && <p className="cart-promo-error" id="billing-promo-error" role="alert">{promoCodeError}</p>}
+            </form>
+            {cart.some((item) => item.appliedOffer) && (
+              <div className="cart-applied-offers" role="status" aria-label="Offers applied to this bill">
+                <strong>Offer applied to this bill</strong>
+                {cart.filter((item) => item.appliedOffer).map((item) => (
+                  <div className="cart-applied-offer-entry" key={`offer-${item.id}`}>
+                    <span>
+                            {item.name}
+                            {item.appliedOffer.promoCode ? ` · ${item.appliedOffer.promoCode}` : ''}
+                            {` · save ₹${(Number(item.appliedOffer.discountAmount) * Number(item.qty || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} on this bill`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => removeAppliedOffer(item.id)}
+                      disabled={!isBillingWritable}
+                      aria-label={`Remove offer from ${item.name}`}
+                    >
+                      Remove offer
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             <p className="cart-live-notice" aria-live="polite">{cartNotice}</p>
             <div className="cart-items" ref={cartItemsRef} aria-label="Cart items">
               {cart.length === 0 ? (
@@ -2764,7 +3114,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
                       <h4>{item.name}</h4>
                       <div className="cart-price-row">
                         <label className="cart-unit-price">
-                          <span>Unit price</span>
+                          <span>{pharmacyInventoryEnabled ? `Price per ${getInventoryUnit(item)}` : 'Unit price'}</span>
                           <span className="cart-unit-price-control">
                             ₹
                             <input
@@ -2773,7 +3123,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
                               min="0.01"
                               step="0.01"
                               value={cartPriceDrafts[item.id] ?? String(item.price)}
-                              aria-label={`Unit price for ${item.name}`}
+                              aria-label={`${pharmacyInventoryEnabled ? `Price per ${getInventoryUnit(item)}` : 'Unit price'} for ${item.name}`}
                               disabled={!isBillingWritable}
                               onChange={(event) => setCartPriceDrafts((drafts) => ({
                                 ...drafts,
@@ -2802,8 +3152,13 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
                           = ₹{itemTotalWithGst.toLocaleString('en-IN', {minimumFractionDigits: 2})}
                         </span>
                       </div>
+                      {item.appliedOffer && (
+                        <p className="cart-applied-offer-label">
+                          Offer applied · save ₹{Number(item.appliedOffer.discountAmount).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} per unit
+                        </p>
+                      )}
                       <p className="qty-text">
-                        Qty: {item.qty}
+                        Qty: {pharmacyInventoryEnabled ? formatQuantityWithUnit(item.qty, getInventoryUnit(item)) : item.qty}
                         {pharmacyInventoryEnabled
                           ? ' | Eligible batch stock checked when invoiced'
                           : ` | Stock: ${item.stock}`}
@@ -2830,7 +3185,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
                           onKeyDown={(event) => {
                             if (event.key === 'Enter') event.currentTarget.blur();
                           }}
-                          aria-label={`Quantity of ${item.name}`}
+                          aria-label={`Quantity${pharmacyInventoryEnabled ? ` (${getInventoryUnit(item)})` : ''} of ${item.name}`}
                           disabled={!isBillingWritable}
                         />
                         <button onClick={() => updateQty(item.id, item.qty + 1)} disabled={!isBillingWritable}>+</button>
@@ -2894,7 +3249,7 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
             ) : (
               <p className="invoice-issuer-hint" role="status">
                 {gstRegistrationReady
-                  ? 'GST billing is unavailable without a valid store GSTIN. Only Non-GST bills can be created.'
+                  ? 'GST billing is unavailable because this store has no valid GSTIN. Add the store’s actual GSTIN under Profile > Shop identity & documents, save it, then return here. Non-GST bills remain available.'
                   : 'Checking the store GST registration...'}
               </p>
             )}
@@ -2979,10 +3334,13 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
                       onClick={() => {
                         clearInvoiceRecoveryRequired();
                         setCartWithRef([]);
+                        setPromoCodeInput('');
+                        setPromoCodeError('');
                         setCustomer({
                           name: '',
                           phone: '',
                           email: '',
+                          gstin: '',
                           address: '',
                           state: '',
                           district: '',
@@ -3008,8 +3366,18 @@ const BillingPage = ({ pharmacyInventoryEnabled = false }) => {
               <div className={`payment-status-pill ${paymentStatus === 'paid' ? 'paid' : paymentStatus === 'partial' ? 'partial' : 'pending'}`}>
                 {paymentStatus === 'paid' ? 'Payment: Paid' : paymentStatus === 'partial' ? 'Payment: Partial' : 'Payment: Pending'}
               </div>
-              <button className="pay-btn primary" onClick={generateInvoice} disabled={!isBillingWritable || cart.length === 0 || isSubmittingInvoice || resolvingIssuerProfile || Boolean(invoiceRecoveryInvoiceNo)}>
-                {resolvingIssuerProfile ? 'Checking issuer...' : isSubmittingInvoice ? 'Saving invoice...' : `💳 Pay ₹${grandTotal.toLocaleString()}`}
+              <button className="pay-btn primary" onClick={generateInvoice} disabled={!isBillingWritable || cart.length === 0 || isSubmittingInvoice || resolvingIssuerProfile || promoCodeApplying || isBarcodeLookupActive || Boolean(invoiceRecoveryInvoiceNo)}>
+                {resolvingIssuerProfile
+                  ? 'Checking issuer...'
+                  : isSubmittingInvoice
+                    ? 'Saving invoice...'
+                    : promoCodeApplying
+                      ? 'Checking code...'
+                      : isBarcodeLookupActive
+                        ? 'Looking up product...'
+                        : invoiceRecoveryInvoiceNo
+                          ? 'Resolve the previous invoice first'
+                        : `Create invoice · ₹${grandTotal.toLocaleString()}`}
               </button>
             </div>
           </div>

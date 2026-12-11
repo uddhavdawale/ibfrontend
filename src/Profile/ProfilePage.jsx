@@ -5,6 +5,7 @@ import { API_ENDPOINTS, apiFetch, getCurrentUserProfile } from '../Config/api';
 import WhatsAppIntegrationSettings from '../modules/integrations/WhatsAppIntegrationSettings';
 import InvoiceAppearanceSettings from '../modules/invoiceTemplates/InvoiceAppearanceSettings';
 import { getCurrentUserRole, isStoreAdmin } from '../Security/storeRoles';
+import { encryptSensitiveJsonBody } from '../utils/sensitiveFieldEncryption.js';
 
 const DOCUMENT_FIELDS = [
   { key: 'logo', label: 'Shop logo', accept: 'image/png,image/jpeg,image/webp', types: ['image/png', 'image/jpeg', 'image/webp'] },
@@ -63,6 +64,8 @@ const ProfilePage = ({ username = "User", onLogout }) => {
   });
   const [shopAddress, setShopAddress] = useState('');
   const [savedShopAddress, setSavedShopAddress] = useState('');
+  const [shopSensitiveFields, setShopSensitiveFields] = useState({ phone: '', gstin: '', dateOfBirth: '' });
+  const [savedShopSensitiveFields, setSavedShopSensitiveFields] = useState({ phone: '', gstin: '', dateOfBirth: '' });
   const [selectedDocuments, setSelectedDocuments] = useState({});
   const [uploadedDocuments, setUploadedDocuments] = useState({});
   const [shopProfileLoading, setShopProfileLoading] = useState(true);
@@ -123,9 +126,16 @@ const ProfilePage = ({ username = "User", onLogout }) => {
 
         const shop = payload?.shop || payload?.data || payload || {};
         const address = String(shop.address || shop.tenantAddress || '').trim();
+        const sensitiveFields = {
+          phone: String(shop.phone || shop.ownerPhone || shop.contactPhone || '').trim(),
+          gstin: String(shop.gstin || shop.gstNumber || '').trim(),
+          dateOfBirth: String(shop.dateOfBirth || '').slice(0, 10),
+        };
         if (!active) return;
         setShopAddress(address);
         setSavedShopAddress(address);
+        setShopSensitiveFields(sensitiveFields);
+        setSavedShopSensitiveFields(sensitiveFields);
         setUploadedDocuments(Object.fromEntries(
           DOCUMENT_FIELDS.map(({ key }) => [key, hasDocument(shop, key)])
         ));
@@ -181,9 +191,28 @@ const ProfilePage = ({ username = "User", onLogout }) => {
     });
 
     try {
-      const response = await apiFetch(API_ENDPOINTS.shopProfile, {
-        method: 'PATCH',
+      const sensitiveValues = Object.fromEntries(
+        Object.entries(shopSensitiveFields)
+          .map(([field, value]) => [field, String(value || '').trim()])
+          .filter(([, value]) => value.length > 0),
+      );
+      const encryptedFields = await encryptSensitiveJsonBody(
+        JSON.stringify(sensitiveValues),
+        API_ENDPOINTS.sensitiveFieldsPublicKey,
+      );
+      const envelopeValues = JSON.parse(encryptedFields.body);
+      Object.entries(envelopeValues).forEach(([field, envelope]) => {
+        formData.append(field, JSON.stringify(envelope));
+      });
+      const response = await apiFetch(API_ENDPOINTS.shopProfileUpdate, {
+        method: 'PUT',
+        headers: encryptedFields.encrypted ? { 'X-Encrypted-Fields': 'true' } : {},
         body: formData,
+        ...(encryptedFields.encrypted ? {
+          __sensitiveFieldsPrepared: true,
+          __sensitiveFieldsEncrypted: true,
+          __sensitiveFieldsKeyId: encryptedFields.keyId,
+        } : {}),
       });
       const payload = await parseResponse(response);
       if (!response.ok) {
@@ -191,6 +220,9 @@ const ProfilePage = ({ username = "User", onLogout }) => {
       }
 
       setSavedShopAddress(shopAddress.trim());
+      setSavedShopSensitiveFields(Object.fromEntries(
+        Object.entries(shopSensitiveFields).map(([field, value]) => [field, String(value || '').trim()]),
+      ));
       setUploadedDocuments((current) => ({
         ...current,
         ...Object.fromEntries(Object.keys(selectedDocuments).map((key) => [key, true])),
@@ -206,6 +238,9 @@ const ProfilePage = ({ username = "User", onLogout }) => {
   };
 
   const hasShopProfileChanges = shopAddress.trim() !== savedShopAddress
+    || Object.keys(shopSensitiveFields).some((field) => (
+      String(shopSensitiveFields[field] || '').trim() !== String(savedShopSensitiveFields[field] || '').trim()
+    ))
     || Object.values(selectedDocuments).some(Boolean);
 
   return (
@@ -375,6 +410,38 @@ const ProfilePage = ({ username = "User", onLogout }) => {
                   }}
                   placeholder="Street, area, city, state and PIN code"
                 />
+              </div>
+
+              <div className="shop-sensitive-fields">
+                <div className="shop-sensitive-field">
+                  <label htmlFor="owner-phone">Owner phone <span>Optional</span></label>
+                  <input
+                    id="owner-phone"
+                    type="tel"
+                    autoComplete="tel"
+                    value={shopSensitiveFields.phone}
+                    onChange={(event) => setShopSensitiveFields((current) => ({ ...current, phone: event.target.value }))}
+                  />
+                </div>
+                <div className="shop-sensitive-field">
+                  <label htmlFor="owner-gstin">GSTIN <span>Optional</span></label>
+                  <input
+                    id="owner-gstin"
+                    autoCapitalize="characters"
+                    value={shopSensitiveFields.gstin}
+                    onChange={(event) => setShopSensitiveFields((current) => ({ ...current, gstin: event.target.value.toUpperCase() }))}
+                  />
+                </div>
+                <div className="shop-sensitive-field">
+                  <label htmlFor="owner-date-of-birth">Owner date of birth <span>Optional</span></label>
+                  <input
+                    id="owner-date-of-birth"
+                    type="date"
+                    max={new Date().toISOString().slice(0, 10)}
+                    value={shopSensitiveFields.dateOfBirth}
+                    onChange={(event) => setShopSensitiveFields((current) => ({ ...current, dateOfBirth: event.target.value }))}
+                  />
+                </div>
               </div>
 
               <div className="shop-documents-grid">

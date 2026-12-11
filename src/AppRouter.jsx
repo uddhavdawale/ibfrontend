@@ -13,6 +13,8 @@ import SellPage from './sell/SellPage.jsx';
 const PaymentCollectionPage = lazy(() => import('./Payments/PaymentCollectionPage.jsx'));
 const LedgerHubPage = lazy(() => import('./modules/ledger/LedgerHubPage.jsx'));
 const PharmacyProcurementPage = lazy(() => import('./modules/pharmacyProcurement/PharmacyProcurementPage.jsx'));
+const SupplierDirectoryPage = lazy(() => import('./modules/suppliers/SupplierDirectoryPage.jsx'));
+const RetailInventoryHistoryPage = lazy(() => import('./modules/retailInventory/RetailInventoryHistoryPage.jsx'));
 const InventoryReportPage = lazy(() => import('./Inventory/InventoryReport.jsx'));
 const AdminHsnTaxRatesPage = lazy(() => import('./Admin/AdminHsnTaxRatesPage.jsx'));
 import MfaScreen from './auth/mfa/MfaScreen.jsx';
@@ -30,9 +32,10 @@ import AdminSignupApprovalsPage from './Admin/AdminSignupApprovalsPage.jsx';
 import AdminUsersPage from './Admin/AdminUsersPage.jsx';
 import AdminAuditLogsPage from './Admin/AdminAuditLogsPage.jsx';
 import { API_ENDPOINTS, apiFetch, refreshAccessToken, setAccessToken, getAccessToken, setUnauthorizedHandler, logoutRequest, clearAuthState, emitAuthLogout, emitAuthToast, getCurrentUserProfile, advanceAuthSessionRevision } from './Config/api.js';
-import { normalizeStoreRole, canAccessBilling, canAccessInventory, canAccessSellOrders, canAccessAdminPanel, canManageUsers, canAccessAudit, canAccessCashCollectionTickets, isCashCollectionSeller } from './Security/storeRoles.js';
-import { canWritePharmacyProcurement } from './Security/storeRoles.js';
+import { normalizeStoreRole, canAccessBilling, canAccessInventory, canAccessRetailInventoryHistory, canAccessSellOrders, canAccessAdminPanel, canManageUsers, canAccessAudit, canAccessCashCollectionTickets, canWritePharmacyProcurement, isCashCollectionSeller, isStoreAdmin } from './Security/storeRoles.js';
 import logger from './utils/logger.js';
+import { isMedicalPharmacyStoreProfile } from './utils/pharmacyUnits.js';
+import { stripSensitiveFieldsForStorage } from './utils/sensitiveFieldEncryption.js';
 
 const clearAuthStorage = () => {
   clearAuthState();
@@ -63,6 +66,9 @@ const AppRoutes = () => {
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState(null);
   const [pharmacyInventoryEnabled, setPharmacyInventoryEnabled] = useState(false);
+  const [medicalUnitsEnabled, setMedicalUnitsEnabled] = useState(false);
+  const [storeType, setStoreType] = useState('');
+  const [businessCategory, setBusinessCategory] = useState('');
   const [pharmacyProfileLoading, setPharmacyProfileLoading] = useState(false);
   const lastSessionValidationAtRef = useRef(0);
   const sessionValidationInFlightRef = useRef(false);
@@ -79,6 +85,9 @@ const AppRoutes = () => {
       setIsAuthenticated(false);
       setUser(null);
       setPharmacyInventoryEnabled(false);
+      setMedicalUnitsEnabled(false);
+      setStoreType('');
+      setBusinessCategory('');
       setPharmacyProfileLoading(false);
       if (window.location.pathname !== '/login') {
         navigate('/login', { replace: true });
@@ -106,6 +115,9 @@ const AppRoutes = () => {
   useEffect(() => {
     if (!isAuthenticated || !pharmacyProfileKey) {
       setPharmacyInventoryEnabled(false);
+      setMedicalUnitsEnabled(false);
+      setStoreType('');
+      setBusinessCategory('');
       setPharmacyProfileLoading(false);
       return undefined;
     }
@@ -114,25 +126,42 @@ const AppRoutes = () => {
     const transitionVersion = authTransitionVersionRef.current;
     const isCurrentTransition = () => active && transitionVersion === authTransitionVersionRef.current;
     setPharmacyInventoryEnabled(false);
+    setMedicalUnitsEnabled(false);
+    setStoreType('');
+    setBusinessCategory('');
     setPharmacyProfileLoading(true);
 
     const loadTenantStoreProfile = async () => {
       try {
-        const response = await apiFetch(API_ENDPOINTS.tenantStoreProfile);
+        const isAdmin = isStoreAdmin(user?.role);
+        const response = await apiFetch(isAdmin ? API_ENDPOINTS.tenantStoreProfile : API_ENDPOINTS.shopProfile);
         const payload = await response.json().catch(() => ({}));
         if (!response.ok) {
           throw new Error(payload?.message || `Store profile could not be loaded (${response.status})`);
         }
-        const storeProfile = payload?.storeProfile ?? payload?.data?.storeProfile ?? payload?.data ?? payload;
+        const storeProfile = isAdmin
+          ? payload?.storeProfile ?? payload?.data?.storeProfile ?? payload?.data ?? payload
+          : payload?.shop ?? payload?.data?.shop ?? payload?.data ?? payload;
         if (!storeProfile || typeof storeProfile !== 'object') {
           throw new Error('Store profile response is invalid.');
         }
         if (isCurrentTransition()) {
+          setStoreType(String(storeProfile.storeType || '').toUpperCase());
+          setBusinessCategory(String(storeProfile.businessCategory || '').toUpperCase());
           setPharmacyInventoryEnabled(storeProfile.pharmacyInventoryEnabled === true);
+          setMedicalUnitsEnabled(
+            storeProfile.pharmacyInventoryEnabled === true
+            && isMedicalPharmacyStoreProfile(storeProfile),
+          );
         }
       } catch (error) {
         logger.warn('Unable to verify pharmacy inventory feature for this tenant', error);
-        if (isCurrentTransition()) setPharmacyInventoryEnabled(false);
+        if (isCurrentTransition()) {
+          setPharmacyInventoryEnabled(false);
+          setMedicalUnitsEnabled(false);
+          setStoreType('');
+          setBusinessCategory('');
+        }
       } finally {
         if (isCurrentTransition()) setPharmacyProfileLoading(false);
       }
@@ -176,6 +205,7 @@ const AppRoutes = () => {
         setIsAuthenticated(false);
         setUser(null);
         setPharmacyInventoryEnabled(false);
+        setMedicalUnitsEnabled(false);
         setPharmacyProfileLoading(false);
         navigate('/login', { replace: true });
       }
@@ -296,7 +326,7 @@ const AppRoutes = () => {
           setUser(nextUser);
           setIsAuthenticated(true);
           setPharmacyProfileLoading(true);
-          localStorage.setItem('user', JSON.stringify(nextUser));
+          localStorage.setItem('user', JSON.stringify(stripSensitiveFieldsForStorage(nextUser)));
         }
       } catch (error) {
         console.warn('Session restoration failed:', error);
@@ -323,6 +353,7 @@ const AppRoutes = () => {
     };
 
     setPharmacyInventoryEnabled(false);
+    setMedicalUnitsEnabled(false);
     setPharmacyProfileLoading(false);
 
     const backendConfig = userData?.config || {};
@@ -347,7 +378,7 @@ const AppRoutes = () => {
     setIsAuthenticated(true);
     setUser(normalizedUser);
     setPharmacyProfileLoading(true);
-    localStorage.setItem('user', JSON.stringify(normalizedUser));
+    localStorage.setItem('user', JSON.stringify(stripSensitiveFieldsForStorage(normalizedUser)));
     localStorage.removeItem('pendingMfaUser');
     localStorage.removeItem('shopProfile');
     navigate(isPlatformAdmin ? '/admin/dashboard' : '/dashboard', { replace: true });
@@ -391,7 +422,7 @@ const AppRoutes = () => {
     setIsAuthenticated(true);
     setUser(normalizedUser);
     setPharmacyProfileLoading(true);
-    localStorage.setItem('user', JSON.stringify(normalizedUser));
+    localStorage.setItem('user', JSON.stringify(stripSensitiveFieldsForStorage(normalizedUser)));
     localStorage.removeItem('pendingMfaUser');
     sessionStorage.setItem('mfaVerified', 'true');
     lastSessionValidationAtRef.current = Date.now();
@@ -446,23 +477,26 @@ const AppRoutes = () => {
               : <Navigate to="/login" replace />}
       />
       <Route path="/" element={!isAuthenticated ? <App /> : (canAccessAdminPanel(role) ? <Navigate to="/admin/dashboard" replace /> : <Navigate to="/dashboard" replace />)} />
-      <Route path="/dashboard" element={isAuthenticated ? (canAccessAdminPanel(role) ? <Navigate to="/admin/dashboard" replace /> : isCashSeller ? <Suspense fallback={<div className="loading-screen" role="status">Loading cash collections…</div>}><PaymentCollectionPage /></Suspense> : pharmacyProfileLoading ? pharmacyProfileLoadingScreen : <Dashboard username={user?.name || ''} onLogout={logoutUser} pharmacyInventoryEnabled={pharmacyInventoryEnabled} pharmacyProfileLoading={pharmacyProfileLoading} />) : <Navigate to="/login" replace />} />
-      <Route path="/profile" element={isAuthenticated ? <ProfilePage username={user?.name || ''} onLogout={logoutUser} /> : <Navigate to="/login" replace />} />
-      <Route path="/billing" element={isAuthenticated ? (canOpenBilling ? pharmacyProfileLoading ? pharmacyProfileLoadingScreen : <BillingPage pharmacyInventoryEnabled={pharmacyInventoryEnabled} /> : <Navigate to="/access-denied" state={{ from: '/billing', role }} replace />) : <Navigate to="/login" replace />} />
-      <Route path="/ledger" element={isAuthenticated ? ((canOpenBilling || canOpenInventory || canOpenSupplierLedger) ? <Suspense fallback={<div className="loading-screen" role="status">Loading ledgers…</div>}><LedgerHubPage allowedViews={[
+      <Route path="/dashboard" element={isAuthenticated ? (canAccessAdminPanel(role) ? <Navigate to="/admin/dashboard" replace /> : isCashSeller ? <Suspense fallback={<div className="loading-screen" role="status">Loading cash collections…</div>}><PaymentCollectionPage /></Suspense> : pharmacyProfileLoading ? pharmacyProfileLoadingScreen : <Dashboard key={pharmacyProfileKey} username={user?.name || ''} onLogout={logoutUser} pharmacyInventoryEnabled={pharmacyInventoryEnabled} medicalUnitsEnabled={medicalUnitsEnabled} pharmacyProfileLoading={pharmacyProfileLoading} retailProcurementEnabled={storeType === 'RETAIL'} retailInventoryEnabled={storeType === 'RETAIL'} />) : <Navigate to="/login" replace />} />
+      <Route path="/profile" element={isAuthenticated ? <ProfilePage key={pharmacyProfileKey} username={user?.name || ''} onLogout={logoutUser} /> : <Navigate to="/login" replace />} />
+      <Route path="/billing" element={isAuthenticated ? (canOpenBilling ? pharmacyProfileLoading ? pharmacyProfileLoadingScreen : <BillingPage key={pharmacyProfileKey} pharmacyInventoryEnabled={pharmacyInventoryEnabled} /> : <Navigate to="/access-denied" state={{ from: '/billing', role }} replace />) : <Navigate to="/login" replace />} />
+      <Route path="/ledger" element={isAuthenticated ? ((canOpenBilling || canOpenInventory || canOpenSupplierLedger) ? <Suspense fallback={<div className="loading-screen" role="status">Loading ledgers…</div>}><LedgerHubPage key={pharmacyProfileKey} allowedViews={[
         ...(canOpenBilling ? ['sales', 'customer'] : []),
         ...(canOpenSupplierLedger ? ['supplier'] : []),
         ...(canOpenInventory ? ['inventory'] : []),
       ]} /></Suspense> : <Navigate to="/access-denied" state={{ from: '/ledger', role }} replace />) : <Navigate to="/login" replace />} />
-      <Route path="/inventory/report" element={isAuthenticated ? (canOpenInventory ? pharmacyProfileLoading ? pharmacyProfileLoadingScreen : pharmacyInventoryEnabled ? <InventoryPage pharmacyInventoryEnabled /> : <Suspense fallback={<div className="loading-screen" role="status">Loading inventory report…</div>}><InventoryReportPage /></Suspense> : <Navigate to="/access-denied" state={{ from: '/inventory/report', role }} replace />) : <Navigate to="/login" replace />} />
-      <Route path="/inventory" element={isAuthenticated ? (canOpenInventory ? pharmacyProfileLoading ? pharmacyProfileLoadingScreen : <InventoryPage pharmacyInventoryEnabled={pharmacyInventoryEnabled} /> : <Navigate to="/access-denied" state={{ from: '/inventory', role }} replace />) : <Navigate to="/login" replace />} />
-      <Route path="/procurement" element={isAuthenticated ? (pharmacyProfileLoading ? pharmacyProfileLoadingScreen : pharmacyInventoryEnabled ? <Suspense fallback={<div className="loading-screen" role="status">Loading supplier procurement…</div>}><PharmacyProcurementPage /></Suspense> : <Navigate to="/access-denied" state={{ from: '/procurement', role }} replace />) : <Navigate to="/login" replace />} />
+      <Route path="/inventory/report" element={isAuthenticated ? (canOpenInventory ? pharmacyProfileLoading ? pharmacyProfileLoadingScreen : pharmacyInventoryEnabled ? <InventoryPage key={pharmacyProfileKey} pharmacyInventoryEnabled medicalUnitsEnabled={medicalUnitsEnabled} /> : <Suspense fallback={<div className="loading-screen" role="status">Loading inventory report…</div>}><InventoryReportPage /></Suspense> : <Navigate to="/access-denied" state={{ from: '/inventory/report', role }} replace />) : <Navigate to="/login" replace />} />
+      <Route path="/inventory" element={isAuthenticated ? (canOpenInventory ? pharmacyProfileLoading ? pharmacyProfileLoadingScreen : <InventoryPage key={pharmacyProfileKey} pharmacyInventoryEnabled={pharmacyInventoryEnabled} medicalUnitsEnabled={medicalUnitsEnabled} retailInventoryEnabled={storeType === 'RETAIL'} /> : <Navigate to="/access-denied" state={{ from: '/inventory', role }} replace />) : <Navigate to="/login" replace />} />
+      <Route path="/retail/inventory/history" element={isAuthenticated ? (pharmacyProfileLoading ? pharmacyProfileLoadingScreen : storeType === 'RETAIL' && canAccessRetailInventoryHistory(role) ? <Suspense fallback={<div className="loading-screen" role="status">Loading stock history…</div>}><RetailInventoryHistoryPage key={pharmacyProfileKey} /></Suspense> : <Navigate to="/access-denied" state={{ from: '/retail/inventory/history', role }} replace />) : <Navigate to="/login" replace />} />
+      <Route path="/procurement" element={isAuthenticated ? (pharmacyProfileLoading ? pharmacyProfileLoadingScreen : pharmacyInventoryEnabled ? <Suspense fallback={<div className="loading-screen" role="status">Loading supplier procurement…</div>}><PharmacyProcurementPage key={pharmacyProfileKey} /></Suspense> : <Navigate to="/access-denied" state={{ from: '/procurement', role }} replace />) : <Navigate to="/login" replace />} />
+      <Route path="/retail/procurement" element={isAuthenticated ? (pharmacyProfileLoading ? pharmacyProfileLoadingScreen : storeType === 'RETAIL' ? <Suspense fallback={<div className="loading-screen" role="status">Loading supplier procurement…</div>}><PharmacyProcurementPage key={pharmacyProfileKey} retail businessCategory={businessCategory} /></Suspense> : <Navigate to="/access-denied" state={{ from: '/retail/procurement', role }} replace />) : <Navigate to="/login" replace />} />
+      <Route path="/suppliers" element={isAuthenticated ? (canManageUsersList ? pharmacyProfileLoading ? pharmacyProfileLoadingScreen : storeType === 'RETAIL' ? <Suspense fallback={<div className="loading-screen" role="status">Loading store suppliers…</div>}><SupplierDirectoryPage key={pharmacyProfileKey} retail /></Suspense> : pharmacyInventoryEnabled ? <Suspense fallback={<div className="loading-screen" role="status">Loading store suppliers…</div>}><SupplierDirectoryPage key={pharmacyProfileKey} /></Suspense> : <Navigate to="/access-denied" state={{ from: '/suppliers', role }} replace /> : <Navigate to="/access-denied" state={{ from: '/suppliers', role }} replace />) : <Navigate to="/login" replace />} />
       <Route path="/signup" element={<SignupPage />} />
       <Route path="/contact" element={<ContactPage />} />
       <Route path="/contact" element={<ContactPage />} />
-      <Route path="/customer" element={isAuthenticated ? <CustomerPage /> : <Navigate to="/login" replace />} />
-      <Route path="/customers" element={isAuthenticated ? <CustomerPage /> : <Navigate to="/login" replace />} />
-      <Route path="/sell" element={isAuthenticated ? (canOpenSellOrders ? <SellPage /> : <Navigate to="/access-denied" state={{ from: '/sell', role }} replace />) : <Navigate to="/login" replace />} />
+      <Route path="/customer" element={isAuthenticated ? <CustomerPage key={pharmacyProfileKey} /> : <Navigate to="/login" replace />} />
+      <Route path="/customers" element={isAuthenticated ? <CustomerPage key={pharmacyProfileKey} /> : <Navigate to="/login" replace />} />
+      <Route path="/sell" element={isAuthenticated ? (canOpenSellOrders ? <SellPage key={pharmacyProfileKey} pharmacyInventoryEnabled={pharmacyInventoryEnabled} /> : <Navigate to="/access-denied" state={{ from: '/sell', role }} replace />) : <Navigate to="/login" replace />} />
       <Route path="/payments" element={isAuthenticated ? (canOpenSellOrders || canOpenCashTickets ? <Suspense fallback={<div className="loading-screen" role="status">Loading payment tools…</div>}><PaymentCollectionPage /></Suspense> : <Navigate to="/access-denied" state={{ from: '/payments', role }} replace />) : <Navigate to="/login" replace />} />
       <Route path="/audit" element={isAuthenticated ? (canOpenAudit ? <AuditPage /> : <Navigate to="/access-denied" state={{ from: '/audit', role }} replace />) : <Navigate to="/login" replace />} />
       <Route path="/admin" element={isAuthenticated ? (canViewAdminPanel ? <Navigate to="/admin/dashboard" replace /> : <Navigate to="/access-denied" state={{ from: '/admin', role }} replace />) : <Navigate to="/login" replace />} />

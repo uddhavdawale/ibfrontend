@@ -3,6 +3,32 @@ import AdminLayout, { StatusBadge } from './AdminLayout';
 import { retailers as fallbackRetailers } from './adminData';
 import { API_ENDPOINTS, apiFetch } from '../Config/api';
 
+const getRetailerStoreType = (retailer) => {
+  const rawStoreType = [retailer.storeType, retailer.shopType, retailer.businessType]
+    .find((value) => typeof value === 'string' && value.trim());
+  if (!rawStoreType) return 'Not specified';
+
+  const normalizedType = rawStoreType.trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+  const labels = {
+    medical: 'Medical Store',
+    'medical store': 'Medical Store',
+    pharma: 'Pharmacy',
+    'pharma store': 'Pharmacy',
+    pharmacy: 'Pharmacy',
+    kirana: 'Kirana / Grocery',
+    grocery: 'Kirana / Grocery',
+    'kirana / grocery': 'Kirana / Grocery',
+    clothing: 'Clothing Store',
+    clothes: 'Clothing Store',
+    apparel: 'Clothing Store',
+    'clothing shop': 'Clothing Store',
+    'clothes shop': 'Clothing Store',
+  };
+
+  return labels[normalizedType]
+    || normalizedType.replace(/\b\w/g, (letter) => letter.toUpperCase());
+};
+
 const normalizeRetailer = (retailer = {}) => ({
   id: retailer.id || retailer.retailerId || retailer.businessId || 'N/A',
   businessName: retailer.businessName || retailer.name || retailer.shopName || 'Unknown retailer',
@@ -13,11 +39,13 @@ const normalizeRetailer = (retailer = {}) => ({
   city: retailer.city || 'N/A',
   state: retailer.state || 'N/A',
   status: retailer.status || retailer.approvalStatus || 'Pending',
-  businessType: retailer.businessType || 'Retail Store',
+  storeType: getRetailerStoreType(retailer),
   assignedAdmin: retailer.assignedAdmin || retailer.assignee || 'Unassigned',
   createdAt: retailer.createdAt || retailer.created_on || retailer.submittedOn || '',
   approvedAt: retailer.approvedAt || retailer.approved_at || null,
 });
+
+const normalizedFallbackRetailers = fallbackRetailers.map(normalizeRetailer);
 
 const normalizedRetailerStatus = (status) => String(status || '').trim().toUpperCase();
 const getRetailerToggleAction = (status) => {
@@ -47,7 +75,7 @@ const extractRetailersList = (payload) => {
 
 const AdminRetailersPage = ({ onLogout }) => {
   const [search, setSearch] = useState('');
-  const [retailers, setRetailers] = useState(fallbackRetailers);
+  const [retailers, setRetailers] = useState(normalizedFallbackRetailers);
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -60,9 +88,9 @@ const AdminRetailersPage = ({ onLogout }) => {
         if (!response.ok) throw new Error('Retailers request failed');
         const payload = await response.json().catch(() => ({}));
         const list = extractRetailersList(payload).map(normalizeRetailer);
-        if (active) setRetailers(list.length ? list : fallbackRetailers);
+        if (active) setRetailers(list.length ? list : normalizedFallbackRetailers);
       } catch {
-        if (active) setRetailers(fallbackRetailers);
+        if (active) setRetailers(normalizedFallbackRetailers);
       } finally {
         if (active) setLoading(false);
       }
@@ -107,6 +135,7 @@ const AdminRetailersPage = ({ onLogout }) => {
       String(retailer.businessName || '').toLowerCase().includes(term)
       || String(retailer.ownerName || '').toLowerCase().includes(term)
       || String(retailer.email || '').toLowerCase().includes(term)
+      || String(retailer.storeType || '').toLowerCase().includes(term)
       || String(retailer.city || '').toLowerCase().includes(term)
       || String(retailer.state || '').toLowerCase().includes(term)
       || String(retailer.gstin || '').toLowerCase().includes(term)
@@ -120,7 +149,7 @@ const AdminRetailersPage = ({ onLogout }) => {
         <input
           value={search}
           onChange={(event) => setSearch(event.target.value)}
-          placeholder="Search by business name, owner, email, GST, city or state"
+          placeholder="Search by business name, owner, store type, email, GST, city or state"
           className="admin-input"
         />
         <button className="admin-primary-button">Export CSV</button>
@@ -137,6 +166,7 @@ const AdminRetailersPage = ({ onLogout }) => {
               <tr>
                 <th>Retailer</th>
                 <th>Owner</th>
+                <th>Store type</th>
                 <th>Location</th>
                 <th>Status</th>
                 <th>Assigned admin</th>
@@ -151,6 +181,7 @@ const AdminRetailersPage = ({ onLogout }) => {
                     <div className="muted-text">{retailer.id}</div>
                   </td>
                   <td>{retailer.ownerName}</td>
+                  <td>{retailer.storeType}</td>
                   <td>{retailer.city}, {retailer.state}</td>
                   <td><StatusBadge status={retailer.status} /></td>
                   <td>{retailer.assignedAdmin}</td>
