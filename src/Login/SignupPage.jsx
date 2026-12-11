@@ -4,6 +4,7 @@ import '../Contact/ContactPage.css';
 import './SignupPage.css';
 import { API_ENDPOINTS } from '../Config/api';
 import { APP_CONFIG } from '../Config/appConfig';
+import { encryptSensitiveJsonBody, handleSensitiveFieldsFailure } from '../utils/sensitiveFieldEncryption.js';
 
 const themeOptions = [
   { value: 'light', label: 'Light' },
@@ -85,7 +86,7 @@ const SignupPage = () => {
   const [role, setRole] = useState('retailer');
   const [formData, setFormData] = useState({
     // Common fields
-    businessName: '', ownerName: '', username: '', email: '', phone: '', password: '',
+    businessName: '', ownerName: '', username: '', email: '', phone: '', dateOfBirth: '', password: '',
     confirmPassword: '', address: '', city: '', pincode: '',
     
     // Retailer fields
@@ -194,17 +195,18 @@ const SignupPage = () => {
         username: normalizedUsername,
         email: formData.email.trim(),
         phone: formData.phone.trim(),
+        dateOfBirth: isRetailer && formData.dateOfBirth ? formData.dateOfBirth : undefined,
         address: formData.address.trim(),
         city: formData.city.trim(),
         pincode: formData.pincode.trim(),
-        gstin: isRetailer ? formData.gstin.trim().toUpperCase() : '',
+        gstin: isRetailer && formData.gstin.trim() ? formData.gstin.trim().toUpperCase() : undefined,
         shopType: isRetailer ? formData.shopType : '',
         storeType: isRetailer
           ? formData.shopType === 'pharma'
             ? 'PHARMACY'
             : formData.shopType === 'medical' ? 'MEDICAL' : undefined
           : undefined,
-        pan: isPartner ? formData.pan.trim().toUpperCase() : '',
+        pan: isPartner && formData.pan.trim() ? formData.pan.trim().toUpperCase() : undefined,
         caCertificate: isPartner ? formData.caCertificate.trim() : '',
         practiceArea: isPartner ? formData.practiceArea : '',
       };
@@ -217,12 +219,21 @@ const SignupPage = () => {
         passwordHash: formData.password,
       };
 
-      const response = await fetch(API_ENDPOINTS.signup, {
+      const encryptedRequest = await encryptSensitiveJsonBody(
+        JSON.stringify(payload),
+        API_ENDPOINTS.sensitiveFieldsPublicKey,
+      );
+      const headers = { 'Content-Type': 'application/json' };
+      if (encryptedRequest.encrypted) headers['X-Encrypted-Fields'] = 'true';
+      const rawResponse = await fetch(API_ENDPOINTS.signup, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         credentials: 'include',
-        body: JSON.stringify(payload)
+        body: encryptedRequest.body,
       });
+      const response = encryptedRequest.encrypted
+        ? await handleSensitiveFieldsFailure(rawResponse, API_ENDPOINTS.sensitiveFieldsPublicKey)
+        : rawResponse;
 
       const responseText = await response.text();
       let data = {};
@@ -236,6 +247,15 @@ const SignupPage = () => {
       if (response.ok && data.success !== false) {
         const responseMessage = typeof data.message === 'string' ? data.message.trim() : '';
         setSuccessMessage(responseMessage || 'Your registration request has been received.');
+        setFormData((current) => ({
+          ...current,
+          phone: '',
+          dateOfBirth: '',
+          gstin: '',
+          pan: '',
+          password: '',
+          confirmPassword: '',
+        }));
       } else {
         const backendMessage = [data.message, data.error, data.details]
           .find((message) => typeof message === 'string' && message.trim())?.trim() || '';
@@ -249,9 +269,9 @@ const SignupPage = () => {
             : backendMessage || `Signup failed (${response.status}).`);
         }
       }
-    } catch {
+    } catch (error) {
       setFieldErrors({ username: '', email: '', password: '', confirmPassword: '' });
-      setError('Unable to sign up right now. Please try again.');
+      setError(error.message || 'Unable to sign up right now. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -464,6 +484,21 @@ const SignupPage = () => {
 
                 {isRetailer && (
                   <>
+                    <div className="input-group">
+                      <label htmlFor="signup-date-of-birth">Owner date of birth <span className="optional-label">(optional)</span></label>
+                      <div className="input-wrapper">
+                        <span className="input-icon" aria-hidden="true">🎂</span>
+                        <input
+                          id="signup-date-of-birth"
+                          name="dateOfBirth"
+                          type="date"
+                          max={new Date().toISOString().slice(0, 10)}
+                          value={formData.dateOfBirth}
+                          onChange={handleChange}
+                          disabled={loading}
+                        />
+                      </div>
+                    </div>
                     <div className="input-group">
                       <label htmlFor="signup-gstin">GSTIN <span className="optional-label">(optional)</span></label>
                       <div className="input-wrapper">

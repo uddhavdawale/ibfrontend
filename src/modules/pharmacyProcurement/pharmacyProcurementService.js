@@ -1,4 +1,5 @@
 import { API_ENDPOINTS, apiFetch } from '../../Config/api';
+import { getApiErrorMessage } from '../../utils/pharmacyUnits.js';
 
 export const readProcurementResponse = async (response, action) => {
   const rawBody = await response.text();
@@ -11,7 +12,11 @@ export const readProcurementResponse = async (response, action) => {
     }
   }
   if (!response.ok) {
-    const error = new Error(payload?.message || payload?.error || `${action} failed (${response.status})`);
+    const error = new Error(getApiErrorMessage(
+      response.status,
+      payload?.message || payload?.error || payload?.data?.message,
+      `${action} failed (${response.status})`,
+    ));
     error.status = response.status;
     error.payload = payload;
     throw error;

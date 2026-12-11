@@ -18,11 +18,15 @@ import { API_ENDPOINTS, apiFetch } from '../Config/api';
 import { getCurrentShopProfile, readStoredShopProfile, getShopDisplayName, getShopLogoUrl } from '../modules/shopProfile/shopProfileService';
 import { openWhatsAppChat } from '../utils/whatsapp';
 import { buildDailySalesSummaryMessage, normalizeWhatsAppPhone } from '../utils/whatsappCommerce';
+import { formatQuantityWithUnit, getApiErrorMessage, getProductUnitConfiguration } from '../utils/pharmacyUnits';
+const OfferGeneratorPage = lazy(() => import('../modules/offers/OfferGeneratorPage.jsx'));
 import {
   getCurrentUserRole,
   normalizeStoreRole,
   canAccessBilling,
+  canWriteBilling,
   canAccessInventory,
+  canWritePharmacyProcurement,
   canAccessSellOrders,
   canWriteInventory,
   canViewAdvancedDashboard,
@@ -32,7 +36,6 @@ import {
   isBillingOnlyRole,
   isInventoryOnlyRole,
 } from '../Security/storeRoles';
-import { canWritePharmacyProcurement } from '../Security/storeRoles';
 
 const defaultMetrics = {
   salesToday: 0,
@@ -99,7 +102,8 @@ const normalizeInventoryItem = (product) => {
     qty,
     min,
     price: normalizeNumber(product.price ?? product.unitPrice ?? product.salePrice ?? 0, 0),
-    category: product.category ?? product.type ?? product.group ?? 'General'
+    category: product.category ?? product.type ?? product.group ?? 'General',
+    ...getProductUnitConfiguration(product),
   };
 };
 
@@ -155,15 +159,19 @@ const fetchJsonWithFallback = async (urls = []) => {
   return null;
 };
 
-function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharmacyProfileLoading = false }) {
+function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, medicalUnitsEnabled = false, pharmacyProfileLoading = false, retailProcurementEnabled = false, retailInventoryEnabled = false }) {
+  const productUnitsEnabled = medicalUnitsEnabled || retailInventoryEnabled;
   // ALL YOUR EXISTING STATE (UNCHANGED)
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showManageStoreMenu, setShowManageStoreMenu] = useState(false);
   const [theme, setTheme] = useState(() => localStorage.getItem('ib-theme') || 'light');
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [pendingBillOffer, setPendingBillOffer] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
+  const [productFormError, setProductFormError] = useState('');
+  const [productInventoryUnit, setProductInventoryUnit] = useState('unit');
   const [shopProfile, setShopProfile] = useState(() => readStoredShopProfile());
   const [failedShopLogoUrl, setFailedShopLogoUrl] = useState('');
   const [securityContext, setSecurityContext] = useState({ tenantId: null, userId: null, role: null });
@@ -202,7 +210,8 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
       name: item.name,
       stock: item.qty,
       min: item.min,
-      category: item.category
+      category: item.category,
+      inventoryUnit: item.inventoryUnit,
     }));
   const urgentStockItems = [...inventoryData]
     .filter(item => item.qty <= item.min)
@@ -252,6 +261,7 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
   const canShowInventoryTab = canOpenInventory && !hasBillingOnlyScope;
   const canShowBillingTab = canOpenBilling && !hasInventoryOnlyScope;
   const canShowSellTab = canOpenSellOrders && !hasInventoryOnlyScope;
+  const canShowOffersTab = canShowSellTab && canWriteBilling(currentRole);
   const canShowPaymentReportTab = canOpenBilling && !hasInventoryOnlyScope;
   const canShowAuditTab = canOpenAudit && !hasBillingOnlyScope && !hasInventoryOnlyScope;
 
@@ -266,7 +276,7 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
   }, []);
 
   useEffect(() => {
-    if (hasBillingOnlyScope && !['billing', 'sell', 'payments', 'ledger'].includes(activeTab)) {
+    if (hasBillingOnlyScope && !['billing', 'sell', 'offers', 'payments', 'ledger'].includes(activeTab)) {
       setActiveTab('billing');
       return;
     }
@@ -279,6 +289,7 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
     if (activeTab === 'inventory' && !canShowInventoryTab) setActiveTab(canShowDashboardTab ? 'dashboard' : 'billing');
     if (activeTab === 'billing' && !canShowBillingTab) setActiveTab(canShowDashboardTab ? 'dashboard' : 'inventory');
     if (activeTab === 'sell' && !canShowSellTab) setActiveTab(canShowDashboardTab ? 'dashboard' : 'billing');
+    if (activeTab === 'offers' && !canShowOffersTab) setActiveTab(canShowDashboardTab ? 'dashboard' : 'billing');
     if (activeTab === 'payments' && !canShowPaymentReportTab) setActiveTab(canShowDashboardTab ? 'dashboard' : 'billing');
     if (activeTab === 'ledger' && !canShowBillingTab && !canShowInventoryTab && !canShowSupplierLedger) {
       setActiveTab(canShowDashboardTab ? 'dashboard' : 'billing');
@@ -292,6 +303,7 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
     canShowBillingTab,
     canShowSupplierLedger,
     canShowSellTab,
+    canShowOffersTab,
     canShowPaymentReportTab,
     canShowAuditTab,
     canShowDashboardTab,
@@ -334,11 +346,19 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
 
     const loadDashboardData = async () => {
       try {
-        const summary = await fetchJsonWithFallback([
+        const summaryRequest = fetchJsonWithFallback([
           API_ENDPOINTS.dashboardSummary,
           API_ENDPOINTS.dashboardLegacy,
           API_ENDPOINTS.metrics
         ]);
+        const productsRequest = fetchJsonWithFallback([
+          API_ENDPOINTS.productsWithSize(100),
+          API_ENDPOINTS.products,
+        ]);
+        const salesRequest = fetchJsonWithFallback([
+          API_ENDPOINTS.salesLastSixMonths
+        ]);
+        const summary = await summaryRequest;
 
         if (summary && active) {
           hasDashboardData = true;
@@ -378,10 +398,7 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
           dashboardLoadFailed = true;
         }
 
-        const productsResponse = await fetchJsonWithFallback([
-          API_ENDPOINTS.productsWithSize(100),
-          API_ENDPOINTS.products,
-        ]);
+        const productsResponse = await productsRequest;
 
         const unwrappedProducts = unwrapResponsePayload(productsResponse);
         const productList = extractListPayload(unwrappedProducts);
@@ -406,9 +423,7 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
           dashboardLoadFailed = true;
         }
 
-        const sales = await fetchJsonWithFallback([
-          API_ENDPOINTS.salesLastSixMonths
-        ]);
+        const sales = await salesRequest;
 
         if (sales && active) {
           hasDashboardData = true;
@@ -474,7 +489,21 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
 
   const editItem = (item) => {
     setEditingItem(item);
+    setProductFormError('');
+    setProductInventoryUnit(item.inventoryUnit || 'unit');
     setShowAddModal(true);
+  };
+
+  const startAddProduct = () => {
+    setEditingItem(null);
+    setProductFormError('');
+    setProductInventoryUnit('unit');
+    setShowAddModal(true);
+  };
+
+  const closeProductModal = () => {
+    setShowAddModal(false);
+    setProductFormError('');
   };
 
   const reorderItem = (item) => {
@@ -494,28 +523,51 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
     const formData = new FormData(e.target);
     const payload = {
       name: String(formData.get('name') || '').trim(),
-      quantity: Number(formData.get('qty') || 0),
+      quantity: pharmacyInventoryEnabled ? 0 : Number(formData.get('qty') || 0),
       minStock: Number(formData.get('min') || 0),
       price: Number(formData.get('price') || 0),
       category: String(formData.get('category') || '').trim() || 'General',
       sku: String(formData.get('sku') || '').trim() || `SKU-${Date.now()}`
     };
+    if (productUnitsEnabled) {
+      const units = getProductUnitConfiguration({
+        inventoryUnit: formData.get('inventoryUnit'),
+        purchaseUnit: formData.get('purchaseUnit'),
+        unitsPerPurchaseUnit: formData.get('unitsPerPurchaseUnit'),
+      });
+      if (!String(formData.get('inventoryUnit') || '').trim()
+        || !String(formData.get('purchaseUnit') || '').trim()
+        || !Number.isSafeInteger(Number(formData.get('unitsPerPurchaseUnit')))
+        || Number(formData.get('unitsPerPurchaseUnit')) <= 0) {
+        setProductFormError('Choose the stock unit and purchase unit, then enter how many stock units are in one purchase unit. The number must be a positive whole number.');
+        return;
+      }
+      Object.assign(payload, units);
+    }
 
     try {
       const response = await apiFetch(API_ENDPOINTS.products, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        omitTenantId: retailInventoryEnabled,
         body: JSON.stringify(payload)
       });
 
+      const result = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(`Save failed (${response.status})`);
+        const error = new Error(getApiErrorMessage(
+          response.status,
+          result?.message ?? result?.error ?? result?.data?.message,
+          'Product could not be saved.',
+        ));
+        error.status = response.status;
+        throw error;
       }
 
-      const savedProduct = await response.json().catch(() => payload);
+      const savedProduct = result?.data ?? result ?? payload;
       const normalized = normalizeInventoryItem({
-        ...savedProduct,
         ...payload,
+        ...savedProduct,
         id: savedProduct?.id ?? Date.now(),
         productId: savedProduct?.id ?? savedProduct?.productId ?? Date.now(),
         quantity: Number(savedProduct?.quantity ?? payload.quantity ?? 0),
@@ -527,10 +579,11 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
 
       setInventoryData(prev => [normalized, ...prev]);
       setShowAddModal(false);
+      setProductFormError('');
       e.target.reset();
     } catch (error) {
       console.error('Add product failed', error);
-      alert('Unable to save product. Please try again.');
+      setProductFormError(error.message || 'Unable to save product. Please try again.');
     }
   };
 
@@ -539,32 +592,57 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
     const formData = new FormData(e.target);
     const payload = {
       name: String(formData.get('name') || '').trim(),
-      quantity: Number(formData.get('qty') || 0),
       minStock: Number(formData.get('min') || 0),
       price: Number(formData.get('price') || 0),
       category: String(formData.get('category') || '').trim() || 'General',
       sku: String(formData.get('sku') || '').trim() || editingItem?.sku || ''
     };
+    if (!pharmacyInventoryEnabled) {
+      payload.quantity = Number(formData.get('qty') || 0);
+    }
+    if (productUnitsEnabled) {
+      const units = getProductUnitConfiguration({
+        inventoryUnit: formData.get('inventoryUnit'),
+        purchaseUnit: formData.get('purchaseUnit'),
+        unitsPerPurchaseUnit: formData.get('unitsPerPurchaseUnit'),
+      });
+      if (!String(formData.get('inventoryUnit') || '').trim()
+        || !String(formData.get('purchaseUnit') || '').trim()
+        || !Number.isSafeInteger(Number(formData.get('unitsPerPurchaseUnit')))
+        || Number(formData.get('unitsPerPurchaseUnit')) <= 0) {
+        setProductFormError('Choose the stock unit and purchase unit, then enter how many stock units are in one purchase unit. The number must be a positive whole number.');
+        return;
+      }
+      Object.assign(payload, units);
+    }
 
     try {
       const response = await apiFetch(API_ENDPOINTS.productById(editingItem?.id), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
+        omitTenantId: retailInventoryEnabled,
         body: JSON.stringify(payload)
       });
 
+      const result = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(`Update failed (${response.status})`);
+        const error = new Error(getApiErrorMessage(
+          response.status,
+          result?.message ?? result?.error ?? result?.data?.message,
+          'Product could not be updated.',
+        ));
+        error.status = response.status;
+        throw error;
       }
 
-      const savedProduct = await response.json().catch(() => ({ ...editingItem, ...payload }));
+      const savedProduct = result?.data ?? result ?? { ...editingItem, ...payload };
       const normalized = normalizeInventoryItem({
-        ...savedProduct,
         ...payload,
+        ...savedProduct,
         id: editingItem.id,
         productId: editingItem.id,
-        quantity: Number(savedProduct?.quantity ?? payload.quantity ?? 0),
-        stock: Number(savedProduct?.stock ?? payload.quantity ?? 0),
+        quantity: Number(savedProduct?.quantity ?? payload.quantity ?? editingItem?.qty ?? 0),
+        stock: Number(savedProduct?.stock ?? payload.quantity ?? editingItem?.qty ?? 0),
         minStock: Number(savedProduct?.minStock ?? payload.minStock ?? 0),
         minimumStock: Number(savedProduct?.minimumStock ?? payload.minStock ?? 0),
         price: Number(savedProduct?.price ?? payload.price ?? 0),
@@ -573,10 +651,14 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
       setInventoryData(prev => prev.map(item => item.id === editingItem.id ? normalized : item));
       setShowAddModal(false);
       setEditingItem(null);
+      setProductFormError('');
       e.target.reset();
     } catch (error) {
       console.error('Update product failed', error);
-      alert('Unable to update product. Please try again.');
+      if (productUnitsEnabled && [400, 409].includes(error.status)) {
+        setProductInventoryUnit(editingItem?.inventoryUnit || 'unit');
+      }
+      setProductFormError(error.message || 'Unable to update product. Please try again.');
     }
   };
 
@@ -625,7 +707,7 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
                   </button>
                 )}
                 {isInventoryWritable && (
-                  <button className="btn secondary" onClick={() => setShowAddModal(true)}>➕ Add Product</button>
+                  <button className="btn secondary" onClick={startAddProduct}>➕ Add Product</button>
                 )}
               </div>
             </header>
@@ -715,9 +797,13 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
                         <div className="top-sold-rank stock-rank">#{index + 1}</div>
                         <div className="top-sold-meta">
                           <strong>{product.name}</strong>
-                          <span>{product.stock} left / min {product.min}</span>
+                          <span>{productUnitsEnabled
+                            ? `${formatQuantityWithUnit(product.stock, product.inventoryUnit)} left / min ${formatQuantityWithUnit(product.min, product.inventoryUnit)}`
+                            : `${product.stock} left / min ${product.min}`}</span>
                         </div>
-                        <div className="top-sold-revenue stock-value">{product.stock}</div>
+                        <div className="top-sold-revenue stock-value">
+                          {productUnitsEnabled ? formatQuantityWithUnit(product.stock, product.inventoryUnit) : product.stock}
+                        </div>
                       </div>
                     ))
                   ) : (
@@ -774,7 +860,9 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
                 <ul className="insight-list">
                   {urgentStockItems.length > 0 ? (
                     urgentStockItems.map(item => (
-                      <li key={item.id}><span>{item.name}</span><strong>{item.qty} left</strong></li>
+                      <li key={item.id}><span>{item.name}</span><strong>{productUnitsEnabled
+                        ? `${formatQuantityWithUnit(item.qty, item.inventoryUnit)} left`
+                        : `${item.qty} left`}</strong></li>
                     ))
                   ) : (
                     <li>
@@ -812,22 +900,44 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
         return canShowInventoryTab
           ? pharmacyProfileLoading
             ? <div className="loading-screen" role="status">Checking store setup…</div>
-            : <InventoryPage pharmacyInventoryEnabled={pharmacyInventoryEnabled} />
+            : <InventoryPage pharmacyInventoryEnabled={pharmacyInventoryEnabled} medicalUnitsEnabled={medicalUnitsEnabled} />
           : <div className="chart-card top-sold-card"><div className="top-sold-empty">You do not have access to inventory.</div></div>;
       case 'billing':
         return canShowBillingTab
           ? pharmacyProfileLoading
             ? <div className="loading-screen" role="status">Checking store setup…</div>
-            : <BillingPage pharmacyInventoryEnabled={pharmacyInventoryEnabled} />
+            : <BillingPage
+                pharmacyInventoryEnabled={pharmacyInventoryEnabled}
+                medicalUnitsEnabled={medicalUnitsEnabled}
+                offerToApply={pendingBillOffer}
+                onOfferApplied={() => setPendingBillOffer(null)}
+              />
           : <div className="chart-card top-sold-card"><div className="top-sold-empty">You do not have access to billing.</div></div>;
 
       case 'sell':
         return canShowSellTab
           ? <SellPage
+              pharmacyInventoryEnabled={pharmacyInventoryEnabled}
               onOpenPaymentReport={() => setActiveTab('payments')}
               onOrderCancelled={refreshDashboardSummary}
             />
           : <div className="chart-card top-sold-card"><div className="top-sold-empty">You do not have access to sell orders.</div></div>;
+      case 'offers':
+        return canShowOffersTab
+          ? <Suspense fallback={<div className="loading-screen" role="status">Loading offer studio…</div>}>
+              <OfferGeneratorPage
+                products={inventoryData}
+                storeName={currentShopName}
+                scopeId={securityContext?.tenantId || shopProfile?.tenantId || shopProfile?.storeId || shopProfile?.id || username}
+                loading={dashboardDataStatus === 'loading'}
+                onRetryProducts={() => setDashboardRefreshToken((token) => token + 1)}
+                onApplyOffer={(offer) => {
+                  setPendingBillOffer(offer);
+                  setActiveTab('billing');
+                }}
+              />
+            </Suspense>
+          : <div className="chart-card top-sold-card"><div className="top-sold-empty">You do not have access to offers.</div></div>;
       case 'payments':
         return canShowPaymentReportTab
           ? <Suspense fallback={<div className="loading-screen" role="status">Loading payment tools…</div>}>
@@ -932,6 +1042,7 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
               <option value="/customers">Customer List</option>
               <option value="/inventory">Replenish Orders</option>
               <option value="/customers">Dealers</option>
+              {(retailProcurementEnabled || pharmacyInventoryEnabled) && <option value="/suppliers">Suppliers</option>}
               <option value="/store-users">Helpers</option>
             </select>
           )}
@@ -1045,7 +1156,14 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
             {pharmacyInventoryEnabled && (
               <button className="nav-item" onClick={() => navigate('/procurement')}>
                 <span className="nav-icon">🚚</span>
-                <span>Procurement</span>
+                <span>Pharmacy procurement</span>
+              </button>
+            )}
+
+            {retailProcurementEnabled && (
+              <button className="nav-item" onClick={() => navigate('/retail/procurement')}>
+                <span className="nav-icon">📦</span>
+                <span>Retail procurement</span>
               </button>
             )}
 
@@ -1091,6 +1209,13 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
               </button>
             )}
 
+            {canShowOffersTab && (
+              <button className={`nav-item ${activeTab === 'offers' ? 'active' : ''}`} onClick={() => setActiveTab('offers')}>
+                <span className="nav-icon">🎁</span>
+                <span>Offers</span>
+              </button>
+            )}
+
             {/* Legacy UI placeholders intentionally hidden for role-based navigation */}
 
               
@@ -1105,18 +1230,31 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, pharm
 
         {/* MODAL - UNCHANGED */}
         {showAddModal && (
-          <div className="modal-overlay" onClick={() => setShowAddModal(false)}>
+          <div className="modal-overlay" onClick={closeProductModal}>
             <div className="modal" onClick={e => e.stopPropagation()}>
               <h3>{editingItem ? 'Edit Product' : 'Add New Product'}</h3>
-              <form onSubmit={editingItem ? updateProduct : addProduct}>
+              <form key={editingItem?.id ?? 'new-product'} onSubmit={editingItem ? updateProduct : addProduct}>
                 <input name="name" defaultValue={editingItem?.name || ''} placeholder="Product Name" required />
                 <input name="sku" defaultValue={editingItem?.sku || ''} placeholder="SKU (optional)" />
-                <input name="qty" type="number" defaultValue={editingItem?.qty || ''} placeholder="Quantity" required />
-                <input name="min" type="number" defaultValue={editingItem?.min || ''} placeholder="Min Stock" required />
-                <input name="price" type="number" defaultValue={editingItem?.price || ''} placeholder="Price ₹" required />
+                {!pharmacyInventoryEnabled && <input name="qty" type="number" defaultValue={editingItem?.qty || ''} placeholder="Quantity" required />}
+                <label>{productUnitsEnabled ? `Low-stock alert level (${productInventoryUnit})` : 'Min Stock'}<input name="min" type="number" defaultValue={editingItem?.min || ''} placeholder="Min Stock" required /></label>
+                {productUnitsEnabled && (
+                  <>
+                    <label>Stock &amp; sale unit<input name="inventoryUnit" value={productInventoryUnit} onChange={(event) => setProductInventoryUnit(event.target.value)} placeholder="e.g., piece" required /></label>
+                    <label>Unit bought from supplier<input name="purchaseUnit" defaultValue={editingItem?.purchaseUnit || 'unit'} placeholder="e.g., box" required /></label>
+                    <label>Stock units per purchase unit<input name="unitsPerPurchaseUnit" type="number" min="1" step="1" defaultValue={editingItem?.unitsPerPurchaseUnit ?? 1} placeholder="e.g., 12" required /></label>
+                    <p className="unit-conversion-help" role="note">
+                      <strong>Example:</strong> You buy 1 box of 12 pieces. Set the stock unit to <strong>piece</strong>,
+                      the purchase unit to <strong>box</strong>, and enter <strong>12</strong>. If you buy pieces individually,
+                      use <strong>piece</strong> for both units and enter <strong>1</strong>. Stock and prices use the stock unit.
+                    </p>
+                  </>
+                )}
+                <label>{productUnitsEnabled ? `Your sale price per ${productInventoryUnit || 'stock unit'} (₹)` : 'Price ₹'}<input name="price" type="number" defaultValue={editingItem?.price || ''} placeholder="Price ₹" required /></label>
                 <input name="category" defaultValue={editingItem?.category || ''} placeholder="Category" required />
+                {productFormError && <p className="error-text" role="alert">{productFormError}</p>}
                 <div className="modal-actions">
-                  <button type="button" className="btn cancel" onClick={() => setShowAddModal(false)}>Cancel</button>
+                  <button type="button" className="btn cancel" onClick={closeProductModal}>Cancel</button>
                   <button type="submit" className="btn primary">Save</button>
                 </div>
               </form>

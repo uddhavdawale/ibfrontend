@@ -15,6 +15,7 @@ import {
 } from "../modules/shopProfile/shopProfileService";
 import { canWriteBilling, getCurrentUserRole, isStoreAdmin, isSystemAdmin } from "../Security/storeRoles";
 import { normalizeWhatsAppPhone } from "../utils/whatsappCommerce";
+import { formatQuantityWithUnit, getApiErrorMessage } from "../utils/pharmacyUnits.js";
 
 const exportSellOrdersData = (orders, format = "csv") => {
   const rows = orders.map((order) => ({
@@ -41,6 +42,12 @@ const exportSellOrdersData = (orders, format = "csv") => {
 
 const MAX_EXPORT_ROWS = 500;
 const EXPORT_COOLDOWN_MS = 60 * 1000;
+const stripCustomerDetailsFromDrafts = (drafts) => drafts.map((draft) => {
+  const storedDraft = { ...draft };
+  delete storedDraft.customerName;
+  delete storedDraft.phone;
+  return storedDraft;
+});
 
 const parseExchangeRecords = (payload) => {
   if (Array.isArray(payload)) return payload;
@@ -294,7 +301,7 @@ const resolvePaymentStatus = (invoice, grandTotal) => {
   return "pending";
 };
 
-const normalizeInvoiceToOrder = (invoice, index = 0, fallbackSoldBy = "Current User") => {
+const normalizeInvoiceToOrder = (invoice, index = 0, fallbackSoldBy = "Current User", pharmacyInventoryEnabled = false) => {
   const invoiceBatchAllocations = Array.isArray(invoice.pharmacyBatchAllocations)
     ? invoice.pharmacyBatchAllocations
     : [];
@@ -338,6 +345,7 @@ const normalizeInvoiceToOrder = (invoice, index = 0, fallbackSoldBy = "Current U
       productId,
       unitPriceAvailable: rawUnitPrice !== undefined && rawUnitPrice !== null && rawUnitPrice !== '',
       item: item.name ?? item.item ?? item.productName ?? `Item ${itemIndex + 1}`,
+      unit: item.unit ?? 'unit',
       hsn: item.hsn ?? item.hsnCode ?? "9999",
       qty: quantity,
       rate: unitPrice,
@@ -450,7 +458,9 @@ const normalizeInvoiceToOrder = (invoice, index = 0, fallbackSoldBy = "Current U
     status: resolvedStatus,
     billType: invoice.billType || (invoice.isGstInvoice === false ? 'non-gst' : 'gst'),
     items: normalizedItems,
-    pharmacyInventoryEnabled: hasPharmacyAllocations,
+    pharmacyInventoryEnabled: pharmacyInventoryEnabled
+      || invoice.pharmacyInventoryEnabled === true
+      || hasPharmacyAllocations,
     pharmacyBatchAllocations: invoiceBatchAllocations,
     notes: invoice.notes ?? "",
     dueInDays: invoice.dueInDays ?? 7,
@@ -499,7 +509,11 @@ const fetchLatestInvoicePaymentState = async (order, fallbackSoldBy) => {
       const invoice = payload?.invoice ?? payload?.data?.invoice ?? payload?.data ?? payload;
       if (!hasInvoicePaymentSnapshot(invoice)) continue;
 
-      return normalizeInvoiceToOrder({ ...order, ...invoice }, 0, fallbackSoldBy);
+      return normalizeInvoiceToOrder({
+        ...order,
+        ...invoice,
+        pharmacyInventoryEnabled: order.pharmacyInventoryEnabled || invoice.pharmacyInventoryEnabled,
+      }, 0, fallbackSoldBy);
     } catch (error) {
       if (error.status === 401) throw error;
       lastError = error;
@@ -540,7 +554,11 @@ const fetchInvoiceDetail = async (invoiceSummary, fallbackSoldBy = "Current User
       if (!response.ok) continue;
       const detailData = await response.json();
       if (!detailData) continue;
-      return normalizeInvoiceToOrder({ ...invoiceSummary, ...detailData }, 0, fallbackSoldBy);
+      return normalizeInvoiceToOrder({
+        ...invoiceSummary,
+        ...detailData,
+        pharmacyInventoryEnabled: invoiceSummary.pharmacyInventoryEnabled || detailData.pharmacyInventoryEnabled,
+      }, 0, fallbackSoldBy);
     } catch (error) {
       console.warn("Invoice detail lookup failed for:", url, error);
     }
@@ -549,7 +567,7 @@ const fetchInvoiceDetail = async (invoiceSummary, fallbackSoldBy = "Current User
   return invoiceSummary;
 };
 
-const SellPage = ({ onOpenPaymentReport, onOrderCancelled }) => {
+const SellPage = ({ onOpenPaymentReport, onOrderCancelled, pharmacyInventoryEnabled = false }) => {
   const navigate = useNavigate();
   const [activeOrder, setActiveOrder] = useState(null);
   const [sellOrders, setSellOrders] = useState([]);
@@ -605,7 +623,15 @@ const SellPage = ({ onOpenPaymentReport, onOrderCancelled }) => {
   const [whatsappDrafts, setWhatsappDrafts] = useState(() => {
     try {
       const stored = JSON.parse(sessionStorage.getItem('ib-whatsapp-order-drafts') || '[]');
-      return Array.isArray(stored) ? stored.slice(0, 25) : [];
+      const drafts = Array.isArray(stored)
+        ? stored.slice(0, 25).map((draft) => ({ ...draft, customerName: '', phone: '' }))
+        : [];
+      try {
+        sessionStorage.setItem('ib-whatsapp-order-drafts', JSON.stringify(stripCustomerDetailsFromDrafts(drafts)));
+      } catch {
+        return drafts;
+      }
+      return drafts;
     } catch {
       return [];
     }
@@ -688,7 +714,7 @@ const SellPage = ({ onOpenPaymentReport, onOrderCancelled }) => {
     const nextDrafts = [draft, ...whatsappDrafts].slice(0, 25);
     setWhatsappDrafts(nextDrafts);
     try {
-      sessionStorage.setItem('ib-whatsapp-order-drafts', JSON.stringify(nextDrafts));
+      sessionStorage.setItem('ib-whatsapp-order-drafts', JSON.stringify(stripCustomerDetailsFromDrafts(nextDrafts)));
     } catch {
       setWhatsappOrderError('The order draft could not be stored in this browser.');
       return false;
@@ -920,7 +946,7 @@ const SellPage = ({ onOpenPaymentReport, onOrderCancelled }) => {
         : item);
       setWhatsappDrafts(updatedDrafts);
       try {
-        sessionStorage.setItem('ib-whatsapp-order-drafts', JSON.stringify(updatedDrafts));
+        sessionStorage.setItem('ib-whatsapp-order-drafts', JSON.stringify(stripCustomerDetailsFromDrafts(updatedDrafts)));
       } catch {
         // Navigation can continue; the in-memory schedule remains available for this session.
       }
@@ -1243,7 +1269,7 @@ const SellPage = ({ onOpenPaymentReport, onOrderCancelled }) => {
         });
 
         const normalizedOrders = Array.from(invoicesByKey.values()).map((invoice, index) => (
-          normalizeInvoiceToOrder(invoice, index, loggedInSeller)
+          normalizeInvoiceToOrder(invoice, index, loggedInSeller, pharmacyInventoryEnabled)
         ));
 
         if (!active) return;
@@ -1272,7 +1298,7 @@ const SellPage = ({ onOpenPaymentReport, onOrderCancelled }) => {
 
     fetchSellOrders();
     return () => { active = false; };
-  }, [loggedInSeller, sellOrdersRefreshKey]);
+  }, [loggedInSeller, sellOrdersRefreshKey, pharmacyInventoryEnabled]);
 
 const OrderDetail = ({
   order,
@@ -1282,9 +1308,17 @@ const OrderDetail = ({
   paymentInvoiceRefreshing,
   paymentInvoiceRefreshError,
 }) => {
-  const totalQty = Array.isArray(order?.items)
-    ? order.items.reduce((sum, i) => sum + Number(i.qty || 0), 0)
-    : 0;
+  const totalQty = order?.pharmacyInventoryEnabled
+    ? [...(Array.isArray(order?.items) ? order.items : []).reduce((quantities, item) => {
+      const unit = item.unit || 'unit';
+      quantities.set(unit, (quantities.get(unit) || 0) + Number(item.qty || 0));
+      return quantities;
+    }, new Map())]
+      .map(([unit, quantity]) => formatQuantityWithUnit(quantity, unit))
+      .join(', ')
+    : Array.isArray(order?.items)
+      ? order.items.reduce((sum, item) => sum + Number(item.qty || 0), 0)
+      : 0;
   const billType = String(order?.billType ?? '').trim().toLowerCase();
   const isGstInvoice = billType
     ? billType === 'gst'
@@ -1372,19 +1406,20 @@ const OrderDetail = ({
                               || allocation.batch?.batchNumber
                               || (typeof allocation.batch === 'string' ? allocation.batch : '');
                             const expiryDate = allocation.expiryDate || allocation.batch?.expiryDate;
-                            const soldQuantity = allocation.soldQuantity;
+                            const soldQuantity = allocation.soldQuantity ?? allocation.quantity;
+                            const quantityUnit = allocation.quantityUnit || item.unit || 'unit';
                             return [
                               batchNumber ? `Batch ${batchNumber}` : '',
                               expiryDate ? `Exp ${expiryDate}` : '',
-                              Number(soldQuantity) > 0 ? `Qty ${soldQuantity}` : '',
+                              Number(soldQuantity) > 0 ? `Qty ${formatQuantityWithUnit(soldQuantity, quantityUnit)}` : '',
                             ].filter(Boolean).join(' · ');
                           }).filter(Boolean).join('; ')}
                         </small>
                       )}
                     </td>
                     {isGstInvoice && <td>{item.hsn}</td>}
-                    <td>{item.qty}</td>
-                    <td>₹{item.rate.toFixed(2)}</td>
+                    <td>{order.pharmacyInventoryEnabled ? formatQuantityWithUnit(item.qty, item.unit) : item.qty}</td>
+                    <td>₹{item.rate.toFixed(2)}{order.pharmacyInventoryEnabled && <small> per {item.unit}</small>}</td>
                     <td>₹{amount.toFixed(2)}</td>
                     {isGstInvoice && (
                       <>
@@ -1619,10 +1654,15 @@ const OrderDetail = ({
         return;
       }
       if (!response.ok || payload?.success === false) {
-        throw new Error(payload?.message || payload?.error || `Unable to cancel this order (${response.status}).`);
+        throw new Error(getApiErrorMessage(
+          response.status,
+          payload?.message || payload?.error || payload?.data?.message,
+          `Unable to cancel this order (${response.status}).`,
+        ));
       }
 
       markOrderCancelled(order);
+      if (pharmacyInventoryEnabled) window.dispatchEvent(new Event('pharmacy:inventory-changed'));
       onOrderCancelled?.();
       if (canRefundCancelledOrders) {
         openCancelledOrderRefund({ ...order, status: 'cancelled' });
@@ -2173,7 +2213,7 @@ const OrderDetail = ({
                       nextPurchaseDate: draft.nextPurchaseDate || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
                     })}
                   >
-                    <strong>{draft.customerName}</strong>
+                    <strong>{draft.customerName || 'Customer details are not stored'}</strong>
                     <span>{draft.requestText}</span>
                     {draft.recurring && <em>Recurring</em>}
                   </button>
@@ -2189,7 +2229,7 @@ const OrderDetail = ({
                   return (
                     <div className="whatsapp-recurring-row" key={draft.id}>
                       <div>
-                        <strong>{draft.customerName}</strong>
+                        <strong>{draft.customerName || 'Customer details are not stored'}</strong>
                         <span>{draft.frequency} · {draft.nextPurchaseDate}</span>
                       </div>
                       {due && <em>Due today</em>}

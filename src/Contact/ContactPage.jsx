@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { APP_CONFIG } from '../Config/appConfig';
 import { API_ENDPOINTS } from '../Config/api';
+import { encryptSensitiveJsonBody, handleSensitiveFieldsFailure } from '../utils/sensitiveFieldEncryption.js';
 import './ContactPage.css';
 
 const themeOptions = [
@@ -41,17 +42,23 @@ const ContactPage = () => {
     setStatusType('');
 
     try {
-      const response = await fetch(API_ENDPOINTS.contact, {
+      const encryptedRequest = await encryptSensitiveJsonBody(JSON.stringify({
+        name: form.name.trim(),
+        email: form.email.trim(),
+        phone: form.phone.trim(),
+        message: form.message.trim(),
+        website: '',
+      }), API_ENDPOINTS.sensitiveFieldsPublicKey);
+      const headers = { 'Content-Type': 'application/json' };
+      if (encryptedRequest.encrypted) headers['X-Encrypted-Fields'] = 'true';
+      const rawResponse = await fetch(API_ENDPOINTS.contact, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: form.name.trim(),
-          email: form.email.trim(),
-          phone: form.phone.trim(),
-          message: form.message.trim(),
-          website: ''
-        })
+        headers,
+        body: encryptedRequest.body,
       });
+      const response = encryptedRequest.encrypted
+        ? await handleSensitiveFieldsFailure(rawResponse, API_ENDPOINTS.sensitiveFieldsPublicKey)
+        : rawResponse;
 
       let result = {};
       try {

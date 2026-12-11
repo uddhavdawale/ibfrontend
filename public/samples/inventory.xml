@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<inventory>
+  <item>
+    <product>Dining Chair</product>
+    <sku>CHAIR-001</sku>
+    <hsnSac>9401</hsnSac>
+    <mrp>4500.00</mrp>
+    <price>3200.00</price>
+    <pricePerQty>3200.00</pricePerQty>
+    <qty>8</qty>
+    <inventoryUnit>piece</inventoryUnit>
+    <purchaseUnit>carton</purchaseUnit>
+    <unitsPerPurchaseUnit>2</unitsPerPurchaseUnit>
+    <set>Carton of 2</set>
+    <poNumber>PO-RETAIL-001</poNumber>
+    <minStock>2</minStock>
+    <category>Furniture</category>
+  </item>
+  <item>
+    <product>LED Desk Lamp</product>
+    <sku>LAMP-LED-004</sku>
+    <hsnSac>9405</hsnSac>
+    <mrp>1800.00</mrp>
+    <price>1299.00</price>
+    <pricePerQty>1299.00</pricePerQty>
+    <qty>12</qty>
+    <inventoryUnit>piece</inventoryUnit>
+    <purchaseUnit>box</purchaseUnit>
+    <unitsPerPurchaseUnit>4</unitsPerPurchaseUnit>
+    <set>Box of 4</set>
+    <poNumber>PO-RETAIL-002</poNumber>
+    <minStock>3</minStock>
+    <category>Home Lighting</category>
+  </item>
+  <item>
+    <product>Storage Basket</product>
+    <sku>BASKET-010</sku>
+    <hsnSac>4602</hsnSac>
+    <mrp>650.00</mrp>
+    <price>499.00</price>
+    <pricePerQty>499.00</pricePerQty>
+    <qty>20</qty>
+    <inventoryUnit>piece</inventoryUnit>
+    <purchaseUnit>bundle</purchaseUnit>
+    <unitsPerPurchaseUnit>5</unitsPerPurchaseUnit>
+    <set>Bundle of 5</set>
+    <poNumber>PO-RETAIL-003</poNumber>
+    <minStock>5</minStock>
+    <category>Home Storage</category>
+  </item>
+</inventory>

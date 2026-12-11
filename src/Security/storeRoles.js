@@ -128,6 +128,13 @@ export const canWriteInventory = (role) => {
     || normalizedRole === STORE_ROLES.INVENTORY_MANAGER;
 };
 
+export const canAccessRetailInventoryHistory = (role) => {
+  const normalizedRole = normalizeStoreRole(role);
+  return normalizedRole === STORE_ROLES.STORE_ADMIN
+    || normalizedRole === STORE_ROLES.STORE_MANAGER
+    || normalizedRole === STORE_ROLES.INVENTORY_MANAGER;
+};
+
 export const canWritePharmacyProcurement = (role) => {
   const normalizedRole = normalizeStoreRole(role);
   return normalizedRole === STORE_ROLES.STORE_ADMIN

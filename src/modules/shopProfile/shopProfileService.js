@@ -1,5 +1,6 @@
 import { API_ENDPOINTS, apiFetch } from '../../Config/api';
 import { INDIAN_GST_STATES, normalizeIndianGstState } from '../tax/gstConfig';
+import { stripSensitiveFieldsForStorage } from '../../utils/sensitiveFieldEncryption.js';
 
 const fallbackShopProfile = Object.freeze({
   businessName: 'IB ENTERPRISES',
@@ -204,7 +205,18 @@ export const readStoredShopProfile = () => {
       ? window.localStorage.getItem(scopedKey)
       : window.localStorage.getItem('shopProfile');
     if (!stored) return normalizeShopProfile();
-    return normalizeShopProfile(JSON.parse(stored));
+    const storedProfile = JSON.parse(stored);
+    const persistedProfile = stripSensitiveFieldsForStorage(storedProfile);
+    try {
+      const serialized = JSON.stringify(persistedProfile);
+      if (serialized !== JSON.stringify(storedProfile)) {
+        if (scopedKey) window.localStorage.setItem(scopedKey, serialized);
+        window.localStorage.setItem('shopProfile', serialized);
+      }
+    } catch {
+      // Keep using the in-memory profile if storage is unavailable.
+    }
+    return normalizeShopProfile(storedProfile);
   } catch {
     return normalizeShopProfile();
   }
@@ -217,12 +229,15 @@ export const saveShopProfile = (profile = {}) => {
     try {
       const user = JSON.parse(window.localStorage.getItem('user') || '{}');
       if (user?.username) {
-        window.localStorage.setItem(`shopProfile:${String(user.username).toLowerCase()}`, JSON.stringify(normalized));
+        window.localStorage.setItem(
+          `shopProfile:${String(user.username).toLowerCase()}`,
+          JSON.stringify(stripSensitiveFieldsForStorage(normalized)),
+        );
       }
     } catch {
       // Ignore parse/storage errors and keep legacy key for compatibility.
     }
-    window.localStorage.setItem('shopProfile', JSON.stringify(normalized));
+    window.localStorage.setItem('shopProfile', JSON.stringify(stripSensitiveFieldsForStorage(normalized)));
   }
 
   return normalized;

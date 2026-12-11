@@ -1,9 +1,16 @@
+import {
+  encryptSensitiveJsonBody,
+  handleSensitiveFieldsFailure,
+  stripSensitiveFieldsForStorage,
+} from '../utils/sensitiveFieldEncryption.js';
+
 export const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || "";
 
 export const API_ENDPOINTS = {
   login: `${API_BASE_URL}/api/login`,
   signup: `${API_BASE_URL}/api/auth/signup`,
+  sensitiveFieldsPublicKey: `${API_BASE_URL}/api/crypto/sensitive-fields/public-key`,
   contact: `${API_BASE_URL}/api/contact`,
   passwordRecovery: `${API_BASE_URL}/api/auth/password/forgot`,
   passwordReset: `${API_BASE_URL}/api/auth/password/reset`,
@@ -16,6 +23,7 @@ export const API_ENDPOINTS = {
   logout: `${API_BASE_URL}/api/auth/logout`,
   userProfile: `${API_BASE_URL}/api/users/me`,
   shopProfile: `${API_BASE_URL}/api/shop/me`,
+  shopProfileUpdate: `${API_BASE_URL}/api/shop/profile`,
   tenantStoreProfile: `${API_BASE_URL}/api/tenant/store-profile`,
   whatsappIntegration: `${API_BASE_URL}/api/integrations/whatsapp`,
   whatsappWebhook: `${API_BASE_URL}/api/v1/webhooks/whatsapp`,
@@ -45,6 +53,18 @@ export const API_ENDPOINTS = {
     return `${API_BASE_URL}/api/products?${params}`;
   },
   inventoryValue: `${API_BASE_URL}/api/products/inventory-value`,
+  retailInventoryMovements: (filters = {}) => {
+    const params = new URLSearchParams({
+      page: String(filters.page ?? 0),
+      size: String(filters.size ?? 50),
+    });
+    ['productId', 'movementType', 'referenceType', 'referenceId', 'from', 'to'].forEach((key) => {
+      if (filters[key] !== undefined && filters[key] !== null && String(filters[key]).trim()) {
+        params.set(key, String(filters[key]).trim());
+      }
+    });
+    return `${API_BASE_URL}/api/retail/inventory/movements?${params}`;
+  },
   pharmacyInventoryReceipts: `${API_BASE_URL}/api/pharmacy/inventory/receipts`,
   pharmacyInventoryBatchVerify: (batchId) => `${API_BASE_URL}/api/pharmacy/inventory/batches/${encodeURIComponent(batchId)}/verify`,
   pharmacyInventoryBatchWriteOff: (batchId) => `${API_BASE_URL}/api/pharmacy/inventory/batches/${encodeURIComponent(batchId)}/write-off`,
@@ -118,6 +138,33 @@ export const API_ENDPOINTS = {
   pharmacyInventoryTransferCancel: (transferId) =>
     `${API_BASE_URL}/api/pharmacy/inventory/transfers/${encodeURIComponent(transferId)}/cancel`,
   pharmacyProcurementBase: `${API_BASE_URL}/api/pharmacy/procurement`,
+  retailProcurementBase: `${API_BASE_URL}/api/retail/procurement`,
+  retailProcurementSuppliersPage: (page = 0, size = 50) =>
+    `${API_BASE_URL}/api/retail/procurement/suppliers?page=${page}&size=${size}`,
+  retailProcurementSupplierById: (supplierId) =>
+    `${API_BASE_URL}/api/retail/procurement/suppliers/${encodeURIComponent(supplierId)}`,
+  retailProcurementSupplierPayables: (supplierId) =>
+    `${API_BASE_URL}/api/retail/procurement/suppliers/${encodeURIComponent(supplierId)}/payables`,
+  retailProcurementSupplierLedger: (supplierId, page = 0, size = 50) =>
+    `${API_BASE_URL}/api/retail/procurement/suppliers/${encodeURIComponent(supplierId)}/ledger?page=${page}&size=${size}`,
+  retailProcurementPurchaseOrdersPage: (page = 0, size = 50, supplierId = '') => {
+    const params = new URLSearchParams({ page: String(page), size: String(size) });
+    if (supplierId) params.set('supplierId', String(supplierId));
+    return `${API_BASE_URL}/api/retail/procurement/purchase-orders?${params}`;
+  },
+  retailProcurementPurchaseOrderById: (orderId) =>
+    `${API_BASE_URL}/api/retail/procurement/purchase-orders/${encodeURIComponent(orderId)}`,
+  retailProcurementPurchaseOrders: `${API_BASE_URL}/api/retail/procurement/purchase-orders`,
+  retailProcurementReceipt: (orderId) =>
+    `${API_BASE_URL}/api/retail/procurement/purchase-orders/${encodeURIComponent(orderId)}/receipts`,
+  retailProcurementInvoice: (orderId) =>
+    `${API_BASE_URL}/api/retail/procurement/purchase-orders/${encodeURIComponent(orderId)}/invoice`,
+  retailProcurementPayment: (orderId) =>
+    `${API_BASE_URL}/api/retail/procurement/purchase-orders/${encodeURIComponent(orderId)}/payments`,
+  retailProcurementReturn: (orderId) =>
+    `${API_BASE_URL}/api/retail/procurement/purchase-orders/${encodeURIComponent(orderId)}/returns`,
+  retailProcurementCancel: (orderId) =>
+    `${API_BASE_URL}/api/retail/procurement/purchase-orders/${encodeURIComponent(orderId)}/cancel`,
   pharmacyProcurementSuppliersPage: (page = 0, size = 50) =>
     `${API_BASE_URL}/api/pharmacy/procurement/suppliers?page=${page}&size=${size}`,
   pharmacyProcurementSupplierById: (supplierId) =>
@@ -161,6 +208,10 @@ export const API_ENDPOINTS = {
   inventoryUploadTemplate: `${API_BASE_URL}/api/inventory/upload-template`,
   invoices: `${API_BASE_URL}/api/invoices`,
   invoicesPage: (page = 0, size = 100) => `${API_BASE_URL}/api/invoices?page=${page}&size=${size}`,
+  offers: (page = 0, size = 50) => `${API_BASE_URL}/api/offers?page=${page}&size=${size}`,
+  offerCreate: `${API_BASE_URL}/api/offers`,
+  offerValidate: `${API_BASE_URL}/api/offers/validate`,
+  offerDeactivate: (id) => `${API_BASE_URL}/api/offers/${encodeURIComponent(id)}/deactivate`,
   invoicePaymentsById: (id) => `${API_BASE_URL}/api/invoices/${id}/payments`,
   invoiceLegacyPage: (page = 0, size = 100) => `${API_BASE_URL}/api/invoice?page=${page}&size=${size}`,
   ordersPage: (page = 0, size = 100) => `${API_BASE_URL}/api/orders?page=${page}&size=${size}`,
@@ -203,6 +254,10 @@ export const API_ENDPOINTS = {
   gstStats: `${API_BASE_URL}/api/gst/stats`,
   gstOverview: `${API_BASE_URL}/api/gst/overview`,
   gstReturnsByPeriod: (period) => `${API_BASE_URL}/api/gst/returns?period=${encodeURIComponent(period)}`,
+  gstr1Prepare: (period) => `${API_BASE_URL}/api/gst/gstr1/prepare?period=${encodeURIComponent(period)}`,
+  gstr1ManualEntries: `${API_BASE_URL}/api/gst/gstr1/manual-entries`,
+  gstr1ManualEntriesByPeriod: (period) => `${API_BASE_URL}/api/gst/gstr1/manual-entries?period=${encodeURIComponent(period)}`,
+  gstr1ManualEntryById: (id) => `${API_BASE_URL}/api/gst/gstr1/manual-entries/${encodeURIComponent(id)}`,
   gstFilingsByPeriod: (period) => `${API_BASE_URL}/api/gst/filings?period=${encodeURIComponent(period)}`,
   gstFilings: `${API_BASE_URL}/api/gst/filings`,
   auditSummary: `${API_BASE_URL}/api/audit/summary`,
@@ -410,6 +465,40 @@ export async function refreshAccessToken(username = '') {
 
 export async function apiFetch(input, options = {}) {
   const requestSessionRevision = authSessionRevision;
+  if (!options.__sensitiveFieldsPrepared) {
+    const requestHeaders = new Headers(options.headers || {});
+    const contentType = requestHeaders.get('Content-Type') || '';
+    if (contentType.toLowerCase().includes('json') && typeof options.body === 'string') {
+      const prepared = await encryptSensitiveJsonBody(options.body, API_ENDPOINTS.sensitiveFieldsPublicKey);
+      if (prepared.encrypted) {
+        requestHeaders.set('X-Encrypted-Fields', 'true');
+        options = {
+          ...options,
+          body: prepared.body,
+          headers: requestHeaders,
+          __sensitiveFieldsPrepared: true,
+          __sensitiveFieldsEncrypted: true,
+          __sensitiveFieldsKeyId: prepared.keyId,
+        };
+      }
+    }
+  }
+
+  const processSensitiveResponse = async (response) => {
+    if (!options.__sensitiveFieldsEncrypted || options.__skipSensitiveErrorHandling) return response;
+    const processed = await handleSensitiveFieldsFailure(
+      response,
+      API_ENDPOINTS.sensitiveFieldsPublicKey,
+    );
+    if (processed !== response) {
+      const action = processed.headers.get('X-Sensitive-Fields-Action');
+      emitApiToast(action === 'refresh-failed'
+        ? 'Sensitive fields could not be decrypted. Contact support before resubmitting.'
+        : 'Sensitive fields could not be processed. Review the request and resubmit.');
+    }
+    return processed;
+  };
+
   const request = async (token) => {
     const headers = new Headers(options.headers || {});
     const activeToken = token || getAccessToken();
@@ -424,15 +513,26 @@ export async function apiFetch(input, options = {}) {
     if (context.userId && !headers.has('X-User-Id')) headers.set('X-User-Id', String(context.userId));
     if (context.username && !headers.has('X-Username')) headers.set('X-Username', String(context.username));
     if (context.role && !headers.has('X-User-Role')) headers.set('X-User-Role', String(context.role));
-    if (context.tenantId && !headers.has('X-Tenant-Id')) headers.set('X-Tenant-Id', String(context.tenantId));
+    if (options.omitTenantId) {
+      headers.delete('X-Tenant-Id');
+    } else if (context.tenantId && !headers.has('X-Tenant-Id')) {
+      headers.set('X-Tenant-Id', String(context.tenantId));
+    }
     if (context.organizationId && !headers.has('X-Organization-Id')) headers.set('X-Organization-Id', String(context.organizationId));
     if (context.shopId && !headers.has('X-Shop-Id')) headers.set('X-Shop-Id', String(context.shopId));
 
     if (!headers.has('Cache-Control')) headers.set('Cache-Control', 'no-store');
     if (!headers.has('Pragma')) headers.set('Pragma', 'no-cache');
 
+    const fetchOptions = { ...options };
+    delete fetchOptions.omitTenantId;
+    delete fetchOptions.__retryCount;
+    delete fetchOptions.__sensitiveFieldsPrepared;
+    delete fetchOptions.__sensitiveFieldsEncrypted;
+    delete fetchOptions.__sensitiveFieldsKeyId;
+    delete fetchOptions.__skipSensitiveErrorHandling;
     return fetch(input, {
-      ...options,
+      ...fetchOptions,
       headers,
       credentials: options.credentials || 'include',
       cache: 'no-store',
@@ -462,8 +562,14 @@ export async function apiFetch(input, options = {}) {
   if (response.status === 429 && retryOnRateLimit && retryCount < 1) {
     const retryAfterMs = parseRetryAfterMs(response);
     await wait(retryAfterMs);
-    response = await apiFetch(input, { ...options, __retryCount: retryCount + 1 });
+    response = await apiFetch(input, {
+      ...options,
+      __retryCount: retryCount + 1,
+      __skipSensitiveErrorHandling: true,
+    });
   }
+
+  response = await processSensitiveResponse(response);
 
   if (response.status === 429) {
     emitApiToast('Too many requests. Please retry in a few seconds.');
@@ -486,7 +592,7 @@ export async function apiFetch(input, options = {}) {
     const token = await refreshAccessToken();
     response = await request(token);
     const retriedBodyText = await response.clone().text().catch(() => '');
-    if (!isAuthSessionError(response, retriedBodyText)) return response;
+    if (!isAuthSessionError(response, retriedBodyText)) return processSensitiveResponse(response);
   } catch {
     // A failed refresh means the expired session cannot be restored.
   }
@@ -544,7 +650,7 @@ export async function getCurrentShopProfile() {
   const payload = await response.json().catch(() => ({}));
   const shop = payload.shop || payload.data || payload;
   if (shop && typeof window !== 'undefined') {
-    localStorage.setItem('shopProfile', JSON.stringify(shop));
+    localStorage.setItem('shopProfile', JSON.stringify(stripSensitiveFieldsForStorage(shop)));
   }
   return shop;
 }

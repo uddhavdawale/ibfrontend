@@ -571,6 +571,22 @@
   gap: 10px 14px;
 }
 
+.modal .unit-conversion-help {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--dash-border);
+  border-radius: 10px;
+  color: var(--dash-text-soft);
+  background: var(--dash-surface);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.modal .unit-conversion-help strong {
+  color: var(--dash-text);
+}
+
 .modal input {
   width: 100%;
   padding: 12px 14px;

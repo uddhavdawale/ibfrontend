@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { API_ENDPOINTS, apiFetch } from '../Config/api';
 
 const normalizePendingPaymentCustomer = (invoice) => {
@@ -70,27 +70,44 @@ const PendingPaymentsCard = ({
 }) => {
   const [showDropdown, setShowDropdown] = useState(false);
   const [customers, setCustomers] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const customersRequestRef = useRef(null);
+  const customersLoadedRef = useRef(false);
+  const activeRef = useRef(false);
 
   useEffect(() => {
-    let active = true;
-
-    const loadCustomers = async () => {
-      try {
-        const data = await fetchPendingPaymentCustomers();
-        if (active) {
-          setCustomers(data);
-        }
-      } catch {
-        if (active) setCustomers([]);
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-
-    loadCustomers();
-    return () => { active = false; };
+    activeRef.current = true;
+    return () => { activeRef.current = false; };
   }, []);
+
+  const loadCustomers = useCallback(async () => {
+    if (customersLoadedRef.current) return;
+
+    if (!customersRequestRef.current) {
+      setLoading(true);
+      customersRequestRef.current = fetchPendingPaymentCustomers()
+        .then((data) => {
+          customersLoadedRef.current = true;
+          if (activeRef.current) setCustomers(data);
+        })
+        .catch(() => {
+          customersLoadedRef.current = true;
+          if (activeRef.current) setCustomers([]);
+        })
+        .finally(() => {
+          customersRequestRef.current = null;
+          if (activeRef.current) setLoading(false);
+        });
+    }
+
+    await customersRequestRef.current;
+  }, []);
+
+  useEffect(() => {
+    if (!summaryAvailable && !summaryLoading) {
+      void loadCustomers();
+    }
+  }, [loadCustomers, summaryAvailable, summaryLoading]);
 
   const total = useMemo(() => {
     const summaryTotal = Number(defaultTotal);
@@ -125,7 +142,10 @@ const PendingPaymentsCard = ({
       <button
         type="button"
         className="stat-card pending-payments-trigger"
-        onClick={() => setShowDropdown((prev) => !prev)}
+        onClick={() => {
+          if (!showDropdown) void loadCustomers();
+          setShowDropdown((prev) => !prev);
+        }}
         aria-expanded={showDropdown}
         aria-controls="pending-payments-list"
       >

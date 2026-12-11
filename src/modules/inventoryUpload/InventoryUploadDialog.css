@@ -78,6 +78,22 @@
   color: #64748b;
 }
 
+.inventory-sample-download {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  color: #1d4ed8;
+  font-size: 0.88rem;
+  font-weight: 700;
+  text-underline-offset: 3px;
+}
+
+.inventory-sample-download:focus-visible {
+  outline: 3px solid rgba(37, 99, 235, 0.35);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
 .column-template {
   background: #eff6ff;
   border: 1px dashed #93c5fd;

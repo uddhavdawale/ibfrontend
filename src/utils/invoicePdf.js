@@ -256,6 +256,10 @@ export const buildInvoicePdf = async (invoiceData = {}, appearanceOverride) => {
       : `${taxComponentType === 'IGST' ? 'IGST' : 'GST'} Total`;
     rightRows.push([taxLabel, formatCurrency(gstTotal)]);
   }
+  if (invoiceData.promoCode) rightRows.push(['Promo code', String(invoiceData.promoCode)]);
+  if (Number(invoiceData.promoDiscountAmount) > 0) {
+    rightRows.push(['Promo savings (included in prices)', formatCurrency(invoiceData.promoDiscountAmount)]);
+  }
   rightRows.push(['GRAND TOTAL', formatCurrency(grandTotal), true]);
   rightRows.push(['divider']);
   rightRows.push(['Received Amount', formatCurrency(receivedAmount)]);

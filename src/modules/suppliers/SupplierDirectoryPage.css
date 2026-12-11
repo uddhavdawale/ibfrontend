@@ -1,0 +1,231 @@
+.supplier-directory-page {
+  width: min(100% - 32px, 1440px);
+  margin: 0 auto;
+  padding: clamp(18px, 3vw, 32px) 0;
+  color: #172033;
+}
+
+.supplier-directory-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 20px;
+  margin-bottom: 22px;
+}
+
+.supplier-directory-back {
+  min-height: 40px;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: #5146ce;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.supplier-directory-eyebrow {
+  margin: 10px 0 4px;
+  color: #5146ce;
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.supplier-directory-header h1 {
+  margin: 0 0 6px;
+  font-size: clamp(1.7rem, 3vw, 2.2rem);
+}
+
+.supplier-directory-header p:last-child {
+  margin: 0;
+  color: #667085;
+  line-height: 1.5;
+}
+
+.supplier-directory-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.supplier-directory-button {
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 1px solid #d0d5dd;
+  border-radius: 10px;
+  background: #fff;
+  color: #344054;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.supplier-directory-button.primary {
+  border-color: #5146ce;
+  background: #5b55d6;
+  color: #fff;
+}
+
+.supplier-directory-button:hover:not(:disabled) {
+  filter: brightness(0.97);
+}
+
+.supplier-directory-button:focus-visible,
+.supplier-directory-back:focus-visible {
+  outline: 3px solid rgba(101, 88, 232, 0.3);
+  outline-offset: 2px;
+}
+
+.supplier-directory-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.supplier-directory-panel {
+  overflow: hidden;
+  border: 1px solid #e4e7ec;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 10px 28px rgba(16, 24, 40, 0.06);
+}
+
+.supplier-directory-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 20px;
+  border-bottom: 1px solid #e4e7ec;
+}
+
+.supplier-directory-summary h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.supplier-directory-summary span {
+  color: #667085;
+  font-size: 0.88rem;
+}
+
+.supplier-directory-message,
+.supplier-directory-empty {
+  padding: 22px 20px;
+  color: #475467;
+}
+
+.supplier-directory-message {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+}
+
+.supplier-directory-message.error {
+  color: #b42318;
+}
+
+.supplier-directory-empty h3 {
+  margin: 0 0 6px;
+  color: #172033;
+}
+
+.supplier-directory-empty p {
+  margin: 0 0 16px;
+  color: #667085;
+}
+
+.supplier-directory-table-wrap {
+  overflow-x: auto;
+}
+
+.supplier-directory-table {
+  width: 100%;
+  min-width: 900px;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.supplier-directory-table th,
+.supplier-directory-table td {
+  padding: 14px 16px;
+  border-bottom: 1px solid #eaecf0;
+  vertical-align: top;
+}
+
+.supplier-directory-table th {
+  background: #f9fafb;
+  color: #475467;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.supplier-directory-table td {
+  color: #344054;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.supplier-directory-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.supplier-directory-status {
+  display: inline-flex;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #ecfdf3;
+  color: #067647;
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+
+.supplier-directory-status.inactive {
+  background: #f2f4f7;
+  color: #475467;
+}
+
+.supplier-directory-pagination {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border-top: 1px solid #e4e7ec;
+}
+
+.supplier-directory-pagination span {
+  color: #475467;
+  font-size: 0.9rem;
+}
+
+@media (max-width: 640px) {
+  .supplier-directory-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .supplier-directory-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .supplier-directory-summary,
+  .supplier-directory-message {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .supplier-directory-table {
+    min-width: 640px;
+  }
+
+  .supplier-directory-pagination {
+    justify-content: space-between;
+    padding: 14px;
+  }
+}
