@@ -6,6 +6,7 @@ import {
   formatQuantityWithUnit,
   formatReceivedQuantities,
   generatePurchaseOrderNumber,
+  generateSupplierInvoiceReference,
   getApiErrorMessage,
   getInventoryUnit,
   getProductUnitConfiguration,
@@ -83,6 +84,13 @@ test('generates a date-stamped PO number with a unique suffix', () => {
   assert.notEqual(
     generatePurchaseOrderNumber(date, 'first-id'),
     generatePurchaseOrderNumber(date, 'second-id'),
+  );
+});
+
+test('generates a date-stamped internal supplier invoice reference', () => {
+  assert.equal(
+    generateSupplierInvoiceReference(new Date(2026, 11, 10), 'unique-id'),
+    'SI-20261210-UNIQUE-ID',
   );
 });
 

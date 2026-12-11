@@ -15,7 +15,7 @@ const pluralizeUnit = (unit, quantity) => {
   return `${unit}s`;
 };
 
-const createPurchaseOrderSuffix = () => {
+const createReferenceSuffix = () => {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
   if (globalThis.crypto?.getRandomValues) {
     const bytes = new Uint8Array(16);
@@ -25,13 +25,20 @@ const createPurchaseOrderSuffix = () => {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 };
 
-export const generatePurchaseOrderNumber = (date = new Date(), suffix = createPurchaseOrderSuffix()) => {
-  const datePart = [
-    date.getFullYear(),
-    String(date.getMonth() + 1).padStart(2, '0'),
-    String(date.getDate()).padStart(2, '0'),
-  ].join('');
+const formatReferenceDate = (date) => [
+  date.getFullYear(),
+  String(date.getMonth() + 1).padStart(2, '0'),
+  String(date.getDate()).padStart(2, '0'),
+].join('');
+
+export const generatePurchaseOrderNumber = (date = new Date(), suffix = createReferenceSuffix()) => {
+  const datePart = formatReferenceDate(date);
   return `PO-${datePart}-${suffix.toUpperCase()}`;
+};
+
+export const generateSupplierInvoiceReference = (date = new Date(), suffix = createReferenceSuffix()) => {
+  const datePart = formatReferenceDate(date);
+  return `SI-${datePart}-${suffix.toUpperCase()}`;
 };
 
 export const isMedicalPharmacyStoreProfile = (profile = {}) => {

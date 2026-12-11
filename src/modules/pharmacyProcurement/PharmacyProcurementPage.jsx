@@ -8,6 +8,7 @@ import {
   formatQuantityWithUnit,
   formatReceivedQuantities,
   generatePurchaseOrderNumber,
+  generateSupplierInvoiceReference,
   getApiErrorMessage,
   getInventoryUnit,
   getProductUnitConfiguration,
@@ -386,7 +387,7 @@ const PharmacyProcurementPage = ({ retail = false, businessCategory = 'GENERAL' 
                 <p>{order.supplierName}</p>
                 <div className="procurement-payable">
                   <div><span>PO number</span><strong>{order.purchaseOrderNumber || '—'}</strong></div>
-                  <div><span>Supplier invoice number</span><strong>{order.supplierInvoiceNumber || 'Not recorded'}</strong></div>
+                  <div><span>Internal invoice reference</span><strong>{order.supplierInvoiceNumber || 'Not recorded'}</strong></div>
                 </div>
                 <div className="procurement-table-wrap">
                   <table className="procurement-table">
@@ -458,7 +459,7 @@ const PharmacyProcurementPage = ({ retail = false, businessCategory = 'GENERAL' 
                       <p key={payment.id}>
                         {payment.method} · {formatMoney(payment.amount)} · {formatDate(payment.paidAt)}
                         {payment.referenceNumber ? ` · Ref: ${payment.referenceNumber}` : ''}
-                        {` · PO: ${order.purchaseOrderNumber || '—'} · Invoice: ${order.supplierInvoiceNumber || '—'}`}
+                        {` · PO: ${order.purchaseOrderNumber || '—'} · Invoice ref: ${order.supplierInvoiceNumber || '—'}`}
                       </p>
                     ))}
                     {order.returns?.length > 0 && <h3>Returns</h3>}
@@ -556,11 +557,16 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
   const [batches, setBatches] = useState([]);
   const [receiptForm, setReceiptForm] = useState({
     supplierDeliveryReference: '',
-    items: (modal.order?.items || []).filter((item) => Number(item.receivedQuantity || 0) < Number(item.orderedQuantity)).slice(0, 1).map((item) => ({
+    items: (modal.order?.items || []).filter((item) => Number(item.receivedQuantity || 0) < Number(item.orderedQuantity)).map((item) => ({
       purchaseOrderItemId: item.id, batchNumber: '', expiryDate: '', quantity: '',
     })),
   });
-  const [invoiceForm, setInvoiceForm] = useState({ invoiceNumber: '', invoiceDate: new Date().toISOString().slice(0, 10), dueDate: '', invoiceAmount: '' });
+  const [invoiceForm, setInvoiceForm] = useState(() => ({
+    invoiceNumber: generateSupplierInvoiceReference(),
+    invoiceDate: new Date().toISOString().slice(0, 10),
+    dueDate: '',
+    invoiceAmount: '',
+  }));
   const [paymentForm, setPaymentForm] = useState({ amount: '', method: 'BANK_TRANSFER', referenceNumber: '' });
   const [returnForm, setReturnForm] = useState({ creditNoteNumber: '', reason: '', items: [{ purchaseOrderItemId: '', batchId: '', quantity: '' }] });
   const idempotencyKeysRef = useRef(new Map());
@@ -643,6 +649,17 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
     ...current,
     items: current.items.map((item, itemIndex) => itemIndex === index ? { ...item, [key]: value } : item),
   }));
+
+  const getReceiptRemainingQuantity = (orderItemId, excludedIndex = -1) => {
+    const orderItem = modal.order?.items?.find((item) => String(item.id) === String(orderItemId));
+    if (!orderItem) return 0;
+    const alreadyEntered = receiptForm.items.reduce((total, item, index) => {
+      if (index === excludedIndex || String(item.purchaseOrderItemId) !== String(orderItemId)) return total;
+      const quantity = Number(item.quantity || 0);
+      return total + (Number.isFinite(quantity) && quantity > 0 ? quantity : 0);
+    }, 0);
+    return Math.max(0, Number(orderItem.orderedQuantity) - Number(orderItem.receivedQuantity || 0) - alreadyEntered);
+  };
 
   const submitMedicine = async (event) => {
     event.preventDefault();
@@ -864,7 +881,7 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
       <form onSubmit={submitOrder}>
         <div className="procurement-form-grid">
           <div className="procurement-field"><label>Supplier</label><select required value={orderForm.supplierId} onChange={(e) => setOrderForm({ ...orderForm, supplierId: e.target.value })}><option value="">Select supplier</option>{suppliers.filter((supplier) => supplier.active !== false).map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></div>
-          <div className="procurement-field"><label>PO number (auto-generated)</label><input required maxLength={80} value={orderForm.purchaseOrderNumber} onChange={(e) => setOrderForm({ ...orderForm, purchaseOrderNumber: e.target.value })} /></div>
+          <div className="procurement-field"><label>PO number (auto-generated)</label><input required maxLength={80} value={orderForm.purchaseOrderNumber} readOnly /></div>
           <div className="procurement-field full"><label>Notes</label><textarea maxLength={500} value={orderForm.notes} onChange={(e) => setOrderForm({ ...orderForm, notes: e.target.value })} /></div>
         </div>
         <h3>Order lines</h3>
@@ -967,8 +984,8 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
         <div className="procurement-lines">
           {receiptForm.items.map((line, index) => (
             <div className="procurement-line receipt" key={index}>
-              <div className="procurement-field"><label>Order item</label><select required value={line.purchaseOrderItemId} onChange={(e) => setReceiptForm((current) => ({ ...current, items: current.items.map((item, i) => i === index ? { ...item, purchaseOrderItemId: e.target.value } : item) }))}>{modal.order.items?.map((item) => {
-                const remaining = Number(item.orderedQuantity) - Number(item.receivedQuantity || 0);
+              <div className="procurement-field"><label>Order item</label><select required value={line.purchaseOrderItemId} onChange={(e) => setReceiptForm((current) => ({ ...current, items: current.items.map((item, i) => i === index ? { ...item, purchaseOrderItemId: e.target.value, quantity: '' } : item) }))}>{modal.order.items?.map((item) => {
+                const remaining = getReceiptRemainingQuantity(item.id, index);
                 return <option key={item.id} value={item.id} disabled={remaining <= 0}>{item.productName} ({formatQuantityWithUnit(remaining, item.orderedUnit || 'unit')} remaining)</option>;
               })}</select></div>
               {!retail && <div className="procurement-field"><label>Batch number</label><input required maxLength={100} value={line.batchNumber} onChange={(e) => setReceiptForm((current) => ({ ...current, items: current.items.map((item, i) => i === index ? { ...item, batchNumber: e.target.value } : item) }))} /></div>}
@@ -982,7 +999,7 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
                 return (
                   <div className="procurement-field">
                     <label>Received quantity ({orderUnit})</label>
-                    <input required min="1" max={orderItem ? Number(orderItem.orderedQuantity) - Number(orderItem.receivedQuantity || 0) : undefined} step="1" type="number" value={line.quantity} onChange={(e) => setReceiptForm((current) => ({ ...current, items: current.items.map((item, i) => i === index ? { ...item, quantity: e.target.value } : item) }))} />
+                    <input required min="1" max={getReceiptRemainingQuantity(line.purchaseOrderItemId, index)} step="1" type="number" value={line.quantity} onChange={(e) => setReceiptForm((current) => ({ ...current, items: current.items.map((item, i) => i === index ? { ...item, quantity: e.target.value } : item) }))} />
                     {conversion && <small>{conversion}</small>}
                   </div>
                 );
@@ -991,7 +1008,7 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
             </div>
           ))}
         </div>
-        <button type="button" className="procurement-button" style={{ marginTop: 10 }} onClick={() => setReceiptForm((current) => ({ ...current, items: [...current.items, { purchaseOrderItemId: modal.order.items?.find((item) => Number(item.receivedQuantity || 0) < Number(item.orderedQuantity))?.id || '', batchNumber: '', expiryDate: '', quantity: '' }] }))}>{retail ? 'Add item' : 'Add lot'}</button>
+        <button type="button" className="procurement-button" style={{ marginTop: 10 }} disabled={!modal.order.items?.some((item) => getReceiptRemainingQuantity(item.id) > 0)} onClick={() => setReceiptForm((current) => ({ ...current, items: [...current.items, { purchaseOrderItemId: modal.order.items?.find((item) => getReceiptRemainingQuantity(item.id) > 0)?.id || '', batchNumber: '', expiryDate: '', quantity: '' }] }))}>{retail ? 'Add item' : 'Add lot'}</button>
         <div className="procurement-modal-actions"><button type="button" className="procurement-button" onClick={onClose}>Cancel</button><button type="submit" className="procurement-button primary" disabled={saving || receiptForm.items.length === 0}>Confirm receipt</button></div>
       </form>
     </Modal>
@@ -1001,7 +1018,7 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
     <Modal title="Record supplier invoice" onClose={onClose}>
       <form onSubmit={submitInvoice}>
         <div className="procurement-form-grid">
-          <div className="procurement-field"><label>Invoice number</label><input required maxLength={120} value={invoiceForm.invoiceNumber} onChange={(e) => setInvoiceForm({ ...invoiceForm, invoiceNumber: e.target.value })} /></div>
+          <div className="procurement-field"><label>Internal invoice reference (auto-generated)</label><input required maxLength={120} value={invoiceForm.invoiceNumber} readOnly /></div>
           <div className="procurement-field"><label>Invoice amount</label><input required min="0.01" step="0.01" type="number" value={invoiceForm.invoiceAmount} onChange={(e) => setInvoiceForm({ ...invoiceForm, invoiceAmount: e.target.value })} /></div>
           <div className="procurement-field"><label>Invoice date</label><input required type="date" value={invoiceForm.invoiceDate} onChange={(e) => setInvoiceForm({ ...invoiceForm, invoiceDate: e.target.value })} /></div>
           <div className="procurement-field"><label>Due date</label><input type="date" min={invoiceForm.invoiceDate} value={invoiceForm.dueDate} onChange={(e) => setInvoiceForm({ ...invoiceForm, dueDate: e.target.value })} /></div>
@@ -1015,7 +1032,7 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
     <Modal title="Record supplier payment" onClose={onClose}>
       <form onSubmit={submitPayment}>
         <p>PO number: <strong>{modal.order.purchaseOrderNumber || '—'}</strong></p>
-        <p>Supplier invoice number: <strong>{modal.order.supplierInvoiceNumber || '—'}</strong></p>
+        <p>Internal invoice reference: <strong>{modal.order.supplierInvoiceNumber || '—'}</strong></p>
         <p>Outstanding: <strong>{formatMoney(modal.order.payable?.outstandingAmount)}; supplier credit: {formatMoney(modal.order.payable?.supplierCredit)}</strong></p>
         <div className="procurement-form-grid">
           <div className="procurement-field"><label>Amount</label><input required min="0.01" max={modal.order.payable?.outstandingAmount} step="0.01" type="number" value={paymentForm.amount} onChange={(e) => setPaymentForm({ ...paymentForm, amount: e.target.value })} /></div>
