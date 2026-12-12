@@ -144,6 +144,19 @@ export const canWritePharmacyProcurement = (role) => {
 
 export const canAccessSellOrders = (role) => canAccessBilling(role);
 
+export const canAccessFinance = (role) => {
+  const normalizedRole = normalizeStoreRole(role);
+  return normalizedRole === STORE_ROLES.STORE_ADMIN
+    || normalizedRole === STORE_ROLES.STORE_MANAGER
+    || normalizedRole === STORE_ROLES.BILLING_MANAGER;
+};
+
+export const canWriteFinance = (role) => {
+  const normalizedRole = normalizeStoreRole(role);
+  return normalizedRole === STORE_ROLES.STORE_ADMIN
+    || normalizedRole === STORE_ROLES.STORE_MANAGER;
+};
+
 export const canCancelSellOrders = (role) => canWriteBilling(role);
 
 export const canViewAdvancedDashboard = (role) => {

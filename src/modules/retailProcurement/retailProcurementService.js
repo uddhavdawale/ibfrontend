@@ -68,6 +68,16 @@ export const listRetailPurchaseOrders = async (page = 0, size = 50, supplierId =
   'Purchase order list',
 );
 
+export const getRetailPurchaseOrderNumber = async () => readRetailResponse(
+  await request(API_ENDPOINTS.retailProcurementPurchaseOrderNumber),
+  'Purchase order number',
+);
+
+export const getRetailSupplierInvoiceNumber = async () => readRetailResponse(
+  await request(API_ENDPOINTS.retailProcurementSupplierInvoiceNumber),
+  'Supplier invoice number',
+);
+
 export const getRetailPurchaseOrder = async (orderId) => readRetailResponse(
   await request(API_ENDPOINTS.retailProcurementPurchaseOrderById(orderId)),
   'Purchase order',
@@ -118,7 +128,7 @@ export const cancelRetailPurchaseOrder = async (orderId) => readRetailResponse(
   'Purchase order cancellation',
 );
 
-export const searchRetailProducts = async (search) => readRetailResponse(
-  await request(API_ENDPOINTS.productsPage(0, 25, search)),
+export const searchRetailProducts = async (search = '') => readRetailResponse(
+  await request(API_ENDPOINTS.retailProcurementProductsPage(search, 0, 50)),
   'Product search',
 );

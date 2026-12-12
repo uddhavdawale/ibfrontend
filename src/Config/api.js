@@ -27,6 +27,14 @@ export const API_ENDPOINTS = {
   tenantStoreProfile: `${API_BASE_URL}/api/tenant/store-profile`,
   whatsappIntegration: `${API_BASE_URL}/api/integrations/whatsapp`,
   whatsappWebhook: `${API_BASE_URL}/api/v1/webhooks/whatsapp`,
+  financeOverview: (from, to) => `${API_BASE_URL}/api/finance/overview?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
+  financeExpenses: (from, to, page = 0, size = 25, includeVoided = false) =>
+    `${API_BASE_URL}/api/finance/expenses?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&page=${page}&size=${size}&includeVoided=${includeVoided}`,
+  financeExpense: `${API_BASE_URL}/api/finance/expenses`,
+  financeExpenseById: (id) => `${API_BASE_URL}/api/finance/expenses/${encodeURIComponent(id)}`,
+  financeProducts: (page = 0, size = 50) =>
+    `${API_BASE_URL}/api/finance/products?page=${page}&size=${size}`,
+  financeProductCost: (productId) => `${API_BASE_URL}/api/finance/products/${encodeURIComponent(productId)}/cost`,
   userDashboard: `${API_BASE_URL}/api/users/me/dashboard`,
   customers: `${API_BASE_URL}/api/customers`,
   customerProfiles: `${API_BASE_URL}/api/customer_profiles`,
@@ -139,6 +147,14 @@ export const API_ENDPOINTS = {
     `${API_BASE_URL}/api/pharmacy/inventory/transfers/${encodeURIComponent(transferId)}/cancel`,
   pharmacyProcurementBase: `${API_BASE_URL}/api/pharmacy/procurement`,
   retailProcurementBase: `${API_BASE_URL}/api/retail/procurement`,
+  retailProcurementProductsPage: (search = '', page = 0, size = 50) => {
+    const params = new URLSearchParams({
+      search: search.trim(),
+      page: String(page),
+      size: String(size),
+    });
+    return `${API_BASE_URL}/api/retail/procurement/products?${params}`;
+  },
   retailProcurementSuppliersPage: (page = 0, size = 50) =>
     `${API_BASE_URL}/api/retail/procurement/suppliers?page=${page}&size=${size}`,
   retailProcurementSupplierById: (supplierId) =>
@@ -155,6 +171,8 @@ export const API_ENDPOINTS = {
   retailProcurementPurchaseOrderById: (orderId) =>
     `${API_BASE_URL}/api/retail/procurement/purchase-orders/${encodeURIComponent(orderId)}`,
   retailProcurementPurchaseOrders: `${API_BASE_URL}/api/retail/procurement/purchase-orders`,
+  retailProcurementPurchaseOrderNumber: `${API_BASE_URL}/api/retail/procurement/purchase-orders/number`,
+  retailProcurementSupplierInvoiceNumber: `${API_BASE_URL}/api/retail/procurement/supplier-invoices/number`,
   retailProcurementReceipt: (orderId) =>
     `${API_BASE_URL}/api/retail/procurement/purchase-orders/${encodeURIComponent(orderId)}/receipts`,
   retailProcurementInvoice: (orderId) =>

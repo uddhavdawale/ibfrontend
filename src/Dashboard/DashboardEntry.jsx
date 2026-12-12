@@ -24,6 +24,7 @@ import {
   getCurrentUserRole,
   normalizeStoreRole,
   canAccessBilling,
+  canAccessFinance,
   canWriteBilling,
   canAccessInventory,
   canWritePharmacyProcurement,
@@ -1047,6 +1048,24 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, medic
             </select>
           )}
 
+          {(canShowGstTab || canShowBillingTab || canShowInventoryTab || canShowSupplierLedger || canShowPaymentReportTab) && (
+            <select
+              className="language-btn"
+              value=""
+              onChange={(event) => {
+                if (event.target.value) setActiveTab(event.target.value);
+              }}
+              aria-label="Reports and records"
+            >
+              <option value="" disabled>Reports &amp; records</option>
+              {(canShowBillingTab || canShowInventoryTab || canShowSupplierLedger) && (
+                <option value="ledger">Ledgers</option>
+              )}
+              {canShowGstTab && <option value="GSTFilling">GST Filing</option>}
+              {canShowPaymentReportTab && <option value="payments">Payment Report</option>}
+            </select>
+          )}
+
           <select className="theme-select" value={theme} onChange={(e) => setTheme(e.target.value)}>
             <option value="light">Light</option>
             <option value="dark">Dark</option>
@@ -1167,13 +1186,6 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, medic
               </button>
             )}
 
-            {canShowGstTab && (
-              <button className={`nav-item ${activeTab === 'GSTFilling' ? 'active' : ''}`} onClick={() => setActiveTab('GSTFilling')}>
-                <span className="nav-icon">📋</span>
-                <span>GST Filing</span>
-              </button>
-            )}
-
             {canShowBillingTab && (
               <button className={`nav-item ${activeTab === 'billing' ? 'active' : ''}`} onClick={() => setActiveTab('billing')}>
                 <span className="nav-icon">💰</span>
@@ -1181,17 +1193,10 @@ function Dashboard({ username, onLogout, pharmacyInventoryEnabled = false, medic
               </button>
             )}
 
-            {(canShowBillingTab || canShowInventoryTab || canShowSupplierLedger) && (
-              <button className={`nav-item ${activeTab === 'ledger' ? 'active' : ''}`} onClick={() => setActiveTab('ledger')}>
-                <span className="nav-icon">📒</span>
-                <span>Ledgers</span>
-              </button>
-            )}
-
-            {canShowPaymentReportTab && (
-              <button className={`nav-item ${activeTab === 'payments' ? 'active' : ''}`} onClick={() => setActiveTab('payments')}>
-                <span className="nav-icon">💳</span>
-                <span>Payment Report</span>
+            {canAccessFinance(currentRole) && (
+              <button className="nav-item" onClick={() => navigate('/profit')}>
+                <span className="nav-icon">📈</span>
+                <span>Profit &amp; expenses</span>
               </button>
             )}
 
