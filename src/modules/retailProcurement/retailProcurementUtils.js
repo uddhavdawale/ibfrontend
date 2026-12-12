@@ -36,13 +36,26 @@ export const formatRetailOrderEquivalent = (quantity, product, quantityUnit) => 
   return formatQuantityWithUnit(Number(quantity) * factor, units.inventoryUnit);
 };
 
-export const buildRetailPurchaseOrderLine = (line) => ({
-  productId: Number(line.productId),
-  quantity: Number(line.quantity),
-  quantityUnit: line.quantityUnit,
-  unitCost: Number(line.unitCost),
-  taxRate: line.taxRate === '' ? 0 : Number(line.taxRate),
-});
+export const buildRetailPurchaseOrderLine = (line) => {
+  const payload = {
+    productId: Number(line.productId),
+    quantity: Number(line.quantity),
+    unitCost: Number(line.unitCost),
+  };
+  if (line.quantityUnit) payload.quantityUnit = line.quantityUnit;
+  if (line.taxRate !== '' && line.taxRate !== undefined && line.taxRate !== null) {
+    payload.taxRate = Number(line.taxRate);
+  }
+  return payload;
+};
+
+export const isRetailPurchaseOrderNumber = (value) => (
+  typeof value === 'string' && /^PO\d{6}-\d{2}$/.test(value)
+);
+
+export const isRetailSupplierInvoiceNumber = (value) => (
+  typeof value === 'string' && /^CUPINC\d{6}--\d{2,}$/.test(value)
+);
 
 export const estimateRetailReturnCredit = (item, inventoryQuantity) => {
   const quantity = Number(inventoryQuantity);

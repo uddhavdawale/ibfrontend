@@ -6,6 +6,8 @@ import {
   estimateRetailReturnCredit,
   formatRetailOrderEquivalent,
   getRetailPage,
+  isRetailPurchaseOrderNumber,
+  isRetailSupplierInvoiceNumber,
 } from './retailProcurementUtils.js';
 
 test('reads paginated Spring responses and supplier-ledger entries', () => {
@@ -55,6 +57,24 @@ test('shows order-to-stock conversion and sends the selected unit', () => {
     unitCost: 48,
     taxRate: 5,
   });
+});
+
+test('omits optional retail line fields and validates server PO number format', () => {
+  assert.deepEqual(buildRetailPurchaseOrderLine({
+    productId: '842',
+    quantity: '3',
+    unitCost: '48',
+    quantityUnit: '',
+    taxRate: '',
+  }), {
+    productId: 842,
+    quantity: 3,
+    unitCost: 48,
+  });
+  assert.equal(isRetailPurchaseOrderNumber('PO202612-33'), true);
+  assert.equal(isRetailPurchaseOrderNumber('PO-20261211-UUID'), false);
+  assert.equal(isRetailSupplierInvoiceNumber('CUPINC261212--46'), true);
+  assert.equal(isRetailSupplierInvoiceNumber('SI-20261212-UUID'), false);
 });
 
 test('estimates returns in the saved inventory unit and gates PO cancellation', () => {

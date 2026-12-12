@@ -11,6 +11,7 @@ import SignupPage from './Login/SignupPage.jsx';
 import ContactPage from './Contact/ContactPage.jsx';
 import SellPage from './sell/SellPage.jsx';
 const PaymentCollectionPage = lazy(() => import('./Payments/PaymentCollectionPage.jsx'));
+const ProfitGuardPage = lazy(() => import('./modules/profitGuard/ProfitGuardPage.jsx'));
 const LedgerHubPage = lazy(() => import('./modules/ledger/LedgerHubPage.jsx'));
 const PharmacyProcurementPage = lazy(() => import('./modules/pharmacyProcurement/PharmacyProcurementPage.jsx'));
 const SupplierDirectoryPage = lazy(() => import('./modules/suppliers/SupplierDirectoryPage.jsx'));
@@ -32,7 +33,7 @@ import AdminSignupApprovalsPage from './Admin/AdminSignupApprovalsPage.jsx';
 import AdminUsersPage from './Admin/AdminUsersPage.jsx';
 import AdminAuditLogsPage from './Admin/AdminAuditLogsPage.jsx';
 import { API_ENDPOINTS, apiFetch, refreshAccessToken, setAccessToken, getAccessToken, setUnauthorizedHandler, logoutRequest, clearAuthState, emitAuthLogout, emitAuthToast, getCurrentUserProfile, advanceAuthSessionRevision } from './Config/api.js';
-import { normalizeStoreRole, canAccessBilling, canAccessInventory, canAccessRetailInventoryHistory, canAccessSellOrders, canAccessAdminPanel, canManageUsers, canAccessAudit, canAccessCashCollectionTickets, canWritePharmacyProcurement, isCashCollectionSeller, isStoreAdmin } from './Security/storeRoles.js';
+import { normalizeStoreRole, canAccessBilling, canAccessInventory, canAccessRetailInventoryHistory, canAccessSellOrders, canAccessFinance, canWriteFinance, canAccessAdminPanel, canManageUsers, canAccessAudit, canAccessCashCollectionTickets, canWritePharmacyProcurement, isCashCollectionSeller, isStoreAdmin } from './Security/storeRoles.js';
 import logger from './utils/logger.js';
 import { isMedicalPharmacyStoreProfile } from './utils/pharmacyUnits.js';
 import { stripSensitiveFieldsForStorage } from './utils/sensitiveFieldEncryption.js';
@@ -479,6 +480,7 @@ const AppRoutes = () => {
       <Route path="/" element={!isAuthenticated ? <App /> : (canAccessAdminPanel(role) ? <Navigate to="/admin/dashboard" replace /> : <Navigate to="/dashboard" replace />)} />
       <Route path="/dashboard" element={isAuthenticated ? (canAccessAdminPanel(role) ? <Navigate to="/admin/dashboard" replace /> : isCashSeller ? <Suspense fallback={<div className="loading-screen" role="status">Loading cash collections…</div>}><PaymentCollectionPage /></Suspense> : pharmacyProfileLoading ? pharmacyProfileLoadingScreen : <Dashboard key={pharmacyProfileKey} username={user?.name || ''} onLogout={logoutUser} pharmacyInventoryEnabled={pharmacyInventoryEnabled} medicalUnitsEnabled={medicalUnitsEnabled} pharmacyProfileLoading={pharmacyProfileLoading} retailProcurementEnabled={storeType === 'RETAIL'} retailInventoryEnabled={storeType === 'RETAIL'} />) : <Navigate to="/login" replace />} />
       <Route path="/profile" element={isAuthenticated ? <ProfilePage key={pharmacyProfileKey} username={user?.name || ''} onLogout={logoutUser} /> : <Navigate to="/login" replace />} />
+      <Route path="/profit" element={isAuthenticated ? (canAccessFinance(role) ? <Suspense fallback={<div className="loading-screen" role="status">Loading Profit &amp; Stock Guard…</div>}><ProfitGuardPage canWrite={canWriteFinance(role)} /></Suspense> : <Navigate to="/access-denied" state={{ from: '/profit', role }} replace />) : <Navigate to="/login" replace />} />
       <Route path="/billing" element={isAuthenticated ? (canOpenBilling ? pharmacyProfileLoading ? pharmacyProfileLoadingScreen : <BillingPage key={pharmacyProfileKey} pharmacyInventoryEnabled={pharmacyInventoryEnabled} /> : <Navigate to="/access-denied" state={{ from: '/billing', role }} replace />) : <Navigate to="/login" replace />} />
       <Route path="/ledger" element={isAuthenticated ? ((canOpenBilling || canOpenInventory || canOpenSupplierLedger) ? <Suspense fallback={<div className="loading-screen" role="status">Loading ledgers…</div>}><LedgerHubPage key={pharmacyProfileKey} allowedViews={[
         ...(canOpenBilling ? ['sales', 'customer'] : []),

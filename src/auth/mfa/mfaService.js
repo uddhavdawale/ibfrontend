@@ -1,4 +1,5 @@
 import { API_ENDPOINTS } from '../../Config/api.js';
+import { sendMfaRequest } from './mfaRequest.js';
 
 export const normalizeMfaFlag = (value) => {
   if (typeof value === 'string') {
@@ -101,14 +102,6 @@ const getChallengeId = (context) => String(
   context?.challengeId ||
   ''
 ).trim();
-
-const sendMfaRequest = async (endpoint, payload) => fetch(endpoint, {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  credentials: 'include',
-  cache: 'no-store',
-  body: JSON.stringify(payload),
-});
 
 export const cancelMfaChallenge = async (context = {}) => {
   const challengeId = getChallengeId(context);

@@ -29,6 +29,8 @@ import {
 import {
   cancelRetailPurchaseOrder,
   createRetailPurchaseOrder,
+  getRetailPurchaseOrderNumber,
+  getRetailSupplierInvoiceNumber,
   getRetailPurchaseOrder,
   getRetailSupplierLedger,
   getRetailSupplierPayables,
@@ -41,7 +43,12 @@ import {
   saveRetailSupplier,
   searchRetailProducts,
 } from '../retailProcurement/retailProcurementService.js';
-import { getRetailPage } from '../retailProcurement/retailProcurementUtils.js';
+import {
+  buildRetailPurchaseOrderLine,
+  getRetailPage,
+  isRetailPurchaseOrderNumber,
+  isRetailSupplierInvoiceNumber,
+} from '../retailProcurement/retailProcurementUtils.js';
 import './PharmacyProcurementPage.css';
 
 const PAGE_SIZE = 50;
@@ -61,6 +68,8 @@ const pharmacyService = {
 const retailService = {
   cancelPurchaseOrder: cancelRetailPurchaseOrder,
   createPurchaseOrder: createRetailPurchaseOrder,
+  getPurchaseOrderNumber: getRetailPurchaseOrderNumber,
+  getSupplierInvoiceNumber: getRetailSupplierInvoiceNumber,
   getPurchaseOrder: getRetailPurchaseOrder,
   getSupplierLedger: getRetailSupplierLedger,
   getSupplierPayables: getRetailSupplierPayables,
@@ -264,7 +273,7 @@ const PharmacyProcurementPage = ({ retail = false, businessCategory = 'GENERAL' 
     try {
       const result = await action();
       if (modal?.type === 'receipt') setReceiptConfirmation(result || {});
-      setNotice(successMessage);
+      setNotice(typeof successMessage === 'function' ? successMessage(result) : successMessage);
       if (retail && ['receipt', 'return'].includes(modal?.type)) {
         window.dispatchEvent(new CustomEvent('inventory:refresh'));
       }
@@ -412,7 +421,9 @@ const PharmacyProcurementPage = ({ retail = false, businessCategory = 'GENERAL' 
                   </table>
                 </div>
                 <div className="procurement-payable">
-                  <div><span>Invoice</span><strong>{formatMoney(order.payable?.invoiceAmount)}</strong></div>
+                  <div><span>Invoice</span><strong>{formatMoney(retail
+                    ? order.invoiceAmount ?? order.payable?.invoiceAmount ?? order.calculatedInvoiceAmount
+                    : order.payable?.invoiceAmount)}</strong></div>
                   <div><span>Paid</span><strong>{formatMoney(order.payable?.paidAmount)}</strong></div>
                   <div><span>Credit</span><strong>{formatMoney(order.payable?.creditAmount)}</strong></div>
                   <div><span>Outstanding</span><strong>{formatMoney(order.payable?.outstandingAmount)}</strong></div>
@@ -513,7 +524,7 @@ const PharmacyProcurementPage = ({ retail = false, businessCategory = 'GENERAL' 
         </aside>
       </div>
 
-      {modal && <ProcurementModal modal={modal} suppliers={suppliers} selectedSupplierId={selectedSupplierId} saving={saving} retail={retail} canAddMedicine={canWrite && canWriteInventory(role) && !retail} procurementService={procurementService} onClose={() => setModal(null)} runMutation={runMutation} />}
+      {modal && <ProcurementModal modal={modal} suppliers={suppliers} selectedSupplierId={selectedSupplierId} saving={saving} retail={retail} canAddProduct={canWrite && canWriteInventory(role)} procurementService={procurementService} onClose={() => setModal(null)} runMutation={runMutation} />}
     </div>
   );
 };
@@ -532,21 +543,25 @@ const ReceiptConfirmation = ({ receipt }) => {
   );
 };
 
-const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail, canAddMedicine, procurementService, onClose, runMutation }) => {
+const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail, canAddProduct, procurementService, onClose, runMutation }) => {
   const [supplierForm, setSupplierForm] = useState({
     name: '', contactName: '', phone: '', email: '', gstin: '', address: '', active: true,
     openingBalance: '', openingBalanceType: 'PAYABLE', openingBalanceDate: new Date().toISOString().slice(0, 10),
   });
   const [orderForm, setOrderForm] = useState(() => ({
     supplierId: selectedSupplierId || '',
-    purchaseOrderNumber: generatePurchaseOrderNumber(),
+    purchaseOrderNumber: retail ? '' : generatePurchaseOrderNumber(),
     notes: '',
     items: [{ productId: '', quantity: '', unitCost: '', taxRate: '0' }],
   }));
-  const [medicineForm, setMedicineForm] = useState({
-    name: '', category: 'Medicine', hsnSac: '', inventoryUnit: 'unit', purchaseUnit: 'unit',
+  const [purchaseOrderNumberLoading, setPurchaseOrderNumberLoading] = useState(false);
+  const [purchaseOrderNumberError, setPurchaseOrderNumberError] = useState('');
+  const [supplierInvoiceNumberLoading, setSupplierInvoiceNumberLoading] = useState(false);
+  const [supplierInvoiceNumberError, setSupplierInvoiceNumberError] = useState('');
+  const [medicineForm, setMedicineForm] = useState(() => ({
+    name: '', category: retail ? 'General' : 'Medicine', hsnSac: '', sku: '', inventoryUnit: 'unit', purchaseUnit: 'unit',
     unitsPerPurchaseUnit: '1', price: '', mrp: '',
-  });
+  }));
   const [medicineModalOpen, setMedicineModalOpen] = useState(false);
   const [medicineSaving, setMedicineSaving] = useState(false);
   const [medicineError, setMedicineError] = useState('');
@@ -562,14 +577,65 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
     })),
   });
   const [invoiceForm, setInvoiceForm] = useState(() => ({
-    invoiceNumber: generateSupplierInvoiceReference(),
+    invoiceNumber: retail ? '' : generateSupplierInvoiceReference(),
     invoiceDate: new Date().toISOString().slice(0, 10),
     dueDate: '',
-    invoiceAmount: '',
+    invoiceAmount: retail && modal.order?.calculatedInvoiceAmount !== undefined
+      && modal.order?.calculatedInvoiceAmount !== null
+      ? String(modal.order.calculatedInvoiceAmount)
+      : '',
   }));
   const [paymentForm, setPaymentForm] = useState({ amount: '', method: 'BANK_TRANSFER', referenceNumber: '' });
   const [returnForm, setReturnForm] = useState({ creditNoteNumber: '', reason: '', items: [{ purchaseOrderItemId: '', batchId: '', quantity: '' }] });
   const idempotencyKeysRef = useRef(new Map());
+
+  useEffect(() => {
+    if (modal.type !== 'order' || !retail) return undefined;
+    let active = true;
+    setPurchaseOrderNumberLoading(true);
+    setPurchaseOrderNumberError('');
+    procurementService.getPurchaseOrderNumber()
+      .then((payload) => {
+        const purchaseOrderNumber = payload?.purchaseOrderNumber;
+        if (!isRetailPurchaseOrderNumber(purchaseOrderNumber)) {
+          throw new Error('The server returned an invalid purchase order number. Close and reopen the form to try again.');
+        }
+        if (active) {
+          setOrderForm((current) => ({ ...current, purchaseOrderNumber }));
+        }
+      })
+      .catch((loadError) => {
+        if (active) setPurchaseOrderNumberError(loadError.message || 'Purchase order number could not be loaded.');
+      })
+      .finally(() => {
+        if (active) setPurchaseOrderNumberLoading(false);
+      });
+    return () => { active = false; };
+  }, [modal.type, procurementService, retail]);
+
+  useEffect(() => {
+    if (modal.type !== 'invoice' || !retail) return undefined;
+    let active = true;
+    setSupplierInvoiceNumberLoading(true);
+    setSupplierInvoiceNumberError('');
+    procurementService.getSupplierInvoiceNumber()
+      .then((payload) => {
+        const invoiceNumber = payload?.invoiceNumber;
+        if (!isRetailSupplierInvoiceNumber(invoiceNumber)) {
+          throw new Error('The server returned an invalid supplier invoice reference. Close and reopen the form to try again.');
+        }
+        if (active) {
+          setInvoiceForm((current) => ({ ...current, invoiceNumber }));
+        }
+      })
+      .catch((loadError) => {
+        if (active) setSupplierInvoiceNumberError(loadError.message || 'Supplier invoice reference could not be loaded.');
+      })
+      .finally(() => {
+        if (active) setSupplierInvoiceNumberLoading(false);
+      });
+    return () => { active = false; };
+  }, [modal.type, procurementService, retail]);
 
   useEffect(() => {
     if (modal.type !== 'order') return;
@@ -650,6 +716,17 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
     items: current.items.map((item, itemIndex) => itemIndex === index ? { ...item, [key]: value } : item),
   }));
 
+  const updateOrderProduct = (index, productId) => {
+    const product = products.find((item) => String(item.id ?? item.productId) === String(productId));
+    const quantityUnit = product?.purchaseUnit || product?.purchase_unit || '';
+    setOrderForm((current) => ({
+      ...current,
+      items: current.items.map((item, itemIndex) => itemIndex === index
+        ? { ...item, productId, ...(retail ? { quantityUnit } : {}) }
+        : item),
+    }));
+  };
+
   const getReceiptRemainingQuantity = (orderItemId, excludedIndex = -1) => {
     const orderItem = modal.order?.items?.find((item) => String(item.id) === String(orderItemId));
     if (!orderItem) return 0;
@@ -663,12 +740,13 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
 
   const submitMedicine = async (event) => {
     event.preventDefault();
-    if (!canAddMedicine || medicineSaving) return;
+    if (!canAddProduct || medicineSaving) return;
 
     const name = medicineForm.name.trim();
     const price = Number(medicineForm.price);
     const mrp = Number(medicineForm.mrp);
     const unitsPerPurchaseUnit = Number(medicineForm.unitsPerPurchaseUnit);
+    const sku = medicineForm.sku.trim() || `SKU-${Date.now()}`;
     if (!name || name.length > 150 || !Number.isFinite(price) || price <= 0
       || !Number.isFinite(mrp) || mrp <= 0
       || !medicineForm.inventoryUnit.trim() || !medicineForm.purchaseUnit.trim()
@@ -684,10 +762,12 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
       const response = await apiFetch(API_ENDPOINTS.products, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        omitTenantId: retail,
         body: JSON.stringify({
           name,
-          category: medicineForm.category.trim() || 'Medicine',
+          category: medicineForm.category.trim() || (retail ? 'General' : 'Medicine'),
           hsnSac: medicineForm.hsnSac.trim(),
+          ...(retail ? { sku } : {}),
           price,
           mrp,
           quantity: 0,
@@ -697,14 +777,16 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
           unitsPerPurchaseUnit,
         }),
       });
-      const created = await readJson(response, 'Medicine creation');
+      const created = await readJson(response, retail ? 'Product creation' : 'Medicine creation');
       medicineCreated = true;
       let createdProduct = created?.product ?? created;
       let createdProductId = createdProduct?.id ?? createdProduct?.productId;
       if (createdProductId === undefined || createdProductId === null || createdProductId === '') {
-        const searchResponse = await apiFetch(API_ENDPOINTS.productsPage(0, 25, name));
-        const searchPayload = await readJson(searchResponse, 'Product refresh');
-        createdProduct = getRows(searchPayload).find((item) => (
+        const searchPayload = retail
+          ? await searchRetailProducts(name)
+          : await readJson(await apiFetch(API_ENDPOINTS.productsPage(0, 25, name)), 'Product refresh');
+        const refreshedProducts = retail ? getRetailPage(searchPayload).content : getRows(searchPayload);
+        createdProduct = refreshedProducts.find((item) => (
           String(item.name || item.productName || '').trim().toLocaleLowerCase() === name.toLocaleLowerCase()
         ));
         createdProductId = createdProduct?.id ?? createdProduct?.productId;
@@ -717,7 +799,8 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
         ...createdProduct,
         id: createdProductId,
         name: createdProduct.name || name,
-        category: createdProduct.category || medicineForm.category.trim() || 'Medicine',
+        category: createdProduct.category || medicineForm.category.trim() || (retail ? 'General' : 'Medicine'),
+        ...(retail ? { sku: createdProduct.sku || sku } : {}),
         inventoryUnit: createdProduct.inventoryUnit || medicineForm.inventoryUnit.trim(),
         purchaseUnit: createdProduct.purchaseUnit || medicineForm.purchaseUnit.trim(),
         unitsPerPurchaseUnit: createdProduct.unitsPerPurchaseUnit ?? unitsPerPurchaseUnit,
@@ -731,25 +814,35 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
         if (emptyLineIndex < 0) {
           return {
             ...current,
-            items: [...current.items, { productId: String(createdProductId), quantity: '', unitCost: '', taxRate: '0' }],
+            items: [...current.items, {
+              productId: String(createdProductId),
+              quantity: '',
+              unitCost: '',
+              taxRate: '0',
+              ...(retail ? { quantityUnit: product.purchaseUnit || product.purchase_unit || '' } : {}),
+            }],
           };
         }
         return {
           ...current,
           items: current.items.map((item, index) => index === emptyLineIndex
-            ? { ...item, productId: String(createdProductId) }
+            ? {
+              ...item,
+              productId: String(createdProductId),
+              ...(retail ? { quantityUnit: product.purchaseUnit || product.purchase_unit || '' } : {}),
+            }
             : item),
         };
       });
       setMedicineModalOpen(false);
       setMedicineForm({
-        name: '', category: 'Medicine', hsnSac: '', inventoryUnit: 'unit', purchaseUnit: 'unit',
+        name: '', category: retail ? 'General' : 'Medicine', hsnSac: '', sku: '', inventoryUnit: 'unit', purchaseUnit: 'unit',
         unitsPerPurchaseUnit: '1', price: '', mrp: '',
       });
     } catch (createError) {
       setMedicineError(medicineCreated
-        ? `Medicine was created but could not be added to this order. ${createError.message} Search the catalog before trying to create it again.`
-        : createError.message || 'Medicine could not be created.');
+        ? `${retail ? 'Product' : 'Medicine'} was created but could not be added to this order. ${createError.message} Search the catalog before trying to create it again.`
+        : createError.message || `${retail ? 'Product' : 'Medicine'} could not be created.`);
     } finally {
       setMedicineSaving(false);
     }
@@ -783,11 +876,20 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
       supplierId: Number(orderForm.supplierId),
       purchaseOrderNumber: orderForm.purchaseOrderNumber,
       notes: orderForm.notes || null,
-      items: orderForm.items.map((item) => buildPurchaseOrderLinePayload(
-        item,
-        products.find((product) => String(product.id ?? product.productId) === String(item.productId)) || {},
-      )),
-    }), 'Purchase order created.');
+      items: orderForm.items.map((item) => {
+        const product = products.find((row) => String(row.id ?? row.productId) === String(item.productId)) || {};
+        return retail
+          ? buildRetailPurchaseOrderLine({
+            ...item,
+            quantityUnit: item.quantityUnit || product.purchaseUnit || product.purchase_unit || '',
+          })
+          : buildPurchaseOrderLinePayload(item, product);
+      }),
+    }), retail
+      ? (result) => result?.purchaseOrderNumber
+        ? `Purchase order ${result.purchaseOrderNumber} created.`
+        : 'Purchase order created.'
+      : 'Purchase order created.');
   };
 
   const submitReceipt = (event) => {
@@ -810,11 +912,13 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
 
   const submitInvoice = (event) => {
     event.preventDefault();
+    if (retail && (supplierInvoiceNumberLoading || supplierInvoiceNumberError || !invoiceForm.invoiceNumber)) return;
+    const invoiceAmount = invoiceForm.invoiceAmount;
     runMutation(() => procurementService.invoicePurchaseOrder(modal.order.id, {
       invoiceNumber: invoiceForm.invoiceNumber,
       invoiceDate: invoiceForm.invoiceDate,
       dueDate: invoiceForm.dueDate || null,
-      invoiceAmount: Number(invoiceForm.invoiceAmount),
+      ...(retail && !invoiceAmount ? {} : { invoiceAmount: Number(invoiceAmount) }),
     }), 'Supplier invoice recorded.');
   };
 
@@ -881,7 +985,12 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
       <form onSubmit={submitOrder}>
         <div className="procurement-form-grid">
           <div className="procurement-field"><label>Supplier</label><select required value={orderForm.supplierId} onChange={(e) => setOrderForm({ ...orderForm, supplierId: e.target.value })}><option value="">Select supplier</option>{suppliers.filter((supplier) => supplier.active !== false).map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}</select></div>
-          <div className="procurement-field"><label>PO number (auto-generated)</label><input required maxLength={80} value={orderForm.purchaseOrderNumber} readOnly /></div>
+          <div className="procurement-field">
+            <label>PO number (server-generated)</label>
+            <input required maxLength={11} value={orderForm.purchaseOrderNumber} readOnly />
+            {purchaseOrderNumberLoading && <small role="status">Getting PO number…</small>}
+            {purchaseOrderNumberError && <small className="procurement-error" role="alert">{purchaseOrderNumberError}</small>}
+          </div>
           <div className="procurement-field full"><label>Notes</label><textarea maxLength={500} value={orderForm.notes} onChange={(e) => setOrderForm({ ...orderForm, notes: e.target.value })} /></div>
         </div>
         <h3>Order lines</h3>
@@ -900,7 +1009,7 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
           )}
           {orderForm.items.map((line, index) => (
             <div className="procurement-line" key={index}>
-              <div className="procurement-field"><label>Product</label><select required value={line.productId} onChange={(e) => updateOrderLine(index, 'productId', e.target.value)}><option value="">{productsLoading ? 'Loading products…' : productsError ? 'Products unavailable' : products.length ? 'Select product' : 'No products found'}</option>{products.map((product) => <option key={product.id ?? product.productId} value={product.id ?? product.productId}>{product.name || product.productName}</option>)}</select>{productsError && <small className="procurement-error" role="alert">{productsError}</small>}</div>
+              <div className="procurement-field"><label>Product</label><select required value={line.productId} onChange={(e) => updateOrderProduct(index, e.target.value)}><option value="">{productsLoading ? 'Loading products…' : productsError ? 'Products unavailable' : products.length ? 'Select product' : 'No products found'}</option>{products.map((product) => <option key={product.id ?? product.productId} value={product.id ?? product.productId}>{product.name || product.productName}{retail && product.sku ? ` · ${product.sku}` : ''}</option>)}</select>{productsError && <small className="procurement-error" role="alert">{productsError}</small>}</div>
               {(() => {
                 const product = products.find((item) => String(item.id ?? item.productId) === String(line.productId));
                 const units = getProductUnitConfiguration(product || {});
@@ -920,7 +1029,7 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
           ))}
         </div>
         <button className="procurement-button" type="button" style={{ marginTop: 10 }} onClick={() => setOrderForm((current) => ({ ...current, items: [...current.items, { productId: '', quantity: '', unitCost: '', taxRate: '0' }] }))}>Add line</button>
-        {canAddMedicine && (
+        {canAddProduct && (
           <button
             className="procurement-button"
             type="button"
@@ -930,27 +1039,30 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
               setMedicineModalOpen(true);
             }}
           >
-            + Add medicine
+            {retail ? '+ Add product' : '+ Add medicine'}
           </button>
         )}
-        <div className="procurement-modal-actions"><button type="button" className="procurement-button" onClick={onClose}>Cancel</button><button type="submit" className="procurement-button primary" disabled={saving || orderForm.items.length === 0}>Create order</button></div>
+        <div className="procurement-modal-actions"><button type="button" className="procurement-button" onClick={onClose}>Cancel</button><button type="submit" className="procurement-button primary" disabled={saving || orderForm.items.length === 0 || (retail && (purchaseOrderNumberLoading || purchaseOrderNumberError || !orderForm.purchaseOrderNumber))}>Create order</button></div>
       </form>
       {medicineModalOpen && (
-        <Modal title="Add medicine" onClose={() => {
+        <Modal title={retail ? 'Add product' : 'Add medicine'} onClose={() => {
           if (!medicineSaving) setMedicineModalOpen(false);
         }}>
           <form onSubmit={submitMedicine}>
-            <p className="procurement-notice">The medicine will be added to the catalog with zero stock and selected on this purchase order. Receiving the order creates the stock batch.</p>
+            <p className="procurement-notice">{retail ? 'The product will be added to the catalog with zero stock and selected on this purchase order. Receiving the order adds the stock.' : 'The medicine will be added to the catalog with zero stock and selected on this purchase order. Receiving the order creates the stock batch.'}</p>
             {medicineError && <p className="procurement-error" role="alert">{medicineError}</p>}
             <div className="procurement-form-grid">
-              <div className="procurement-field full"><label htmlFor="procurement-medicine-name">Medicine name</label><input id="procurement-medicine-name" required maxLength={150} value={medicineForm.name} onChange={(event) => setMedicineForm({ ...medicineForm, name: event.target.value })} /></div>
+              <div className="procurement-field full"><label htmlFor="procurement-medicine-name">{retail ? 'Product name' : 'Medicine name'}</label><input id="procurement-medicine-name" required maxLength={150} value={medicineForm.name} onChange={(event) => setMedicineForm({ ...medicineForm, name: event.target.value })} /></div>
               <div className="procurement-field"><label htmlFor="procurement-medicine-category">Category</label><input id="procurement-medicine-category" maxLength={80} value={medicineForm.category} onChange={(event) => setMedicineForm({ ...medicineForm, category: event.target.value })} /></div>
               <div className="procurement-field"><label htmlFor="procurement-medicine-code">HSN / SAC or product code</label><input id="procurement-medicine-code" maxLength={80} value={medicineForm.hsnSac} onChange={(event) => setMedicineForm({ ...medicineForm, hsnSac: event.target.value })} /></div>
+              {retail && <div className="procurement-field"><label htmlFor="procurement-product-sku">SKU</label><input id="procurement-product-sku" maxLength={80} value={medicineForm.sku} onChange={(event) => setMedicineForm({ ...medicineForm, sku: event.target.value })} /></div>}
               <div className="procurement-field"><label htmlFor="procurement-medicine-inventory-unit">Unit you stock and sell</label><input id="procurement-medicine-inventory-unit" required maxLength={40} placeholder="e.g., tablet, bottle, piece" value={medicineForm.inventoryUnit} onChange={(event) => setMedicineForm({ ...medicineForm, inventoryUnit: event.target.value })} /></div>
               <div className="procurement-field"><label htmlFor="procurement-medicine-purchase-unit">Unit on supplier invoice (e.g., strip, box, carton)</label><input id="procurement-medicine-purchase-unit" required maxLength={40} placeholder="e.g., strip, box, carton" value={medicineForm.purchaseUnit} onChange={(event) => setMedicineForm({ ...medicineForm, purchaseUnit: event.target.value })} /></div>
               <div className="procurement-field"><label htmlFor="procurement-medicine-unit-conversion">Stock units per supplier unit (e.g., tablets per strip)</label><input id="procurement-medicine-unit-conversion" required type="number" min="1" step="1" placeholder="e.g., 10" value={medicineForm.unitsPerPurchaseUnit} onChange={(event) => setMedicineForm({ ...medicineForm, unitsPerPurchaseUnit: event.target.value })} /></div>
-              <p className="procurement-unit-guidance">Stock, MRP, and selling price use the stock-and-sale unit. Enter how many of those units come in one supplier pack. Use 1 when both units are the same.</p>
-              <details className="procurement-unit-examples">
+              <p className="procurement-unit-guidance">{retail
+                ? 'Stock and selling price use the stock-and-sale unit. Enter how many stock units are in one supplier pack. Use 1 when both units are the same.'
+                : 'Stock, MRP, and selling price use the stock-and-sale unit. Enter how many of those units come in one supplier pack. Use 1 when both units are the same.'}</p>
+              {!retail && <details className="procurement-unit-examples">
                 <summary>Examples for common medical products</summary>
                 <ul>
                   <li><strong>Tablets or capsules:</strong> A strip of 10 sold by tablet means stock unit tablet, supplier unit strip, conversion 10. A box of 10 strips sold by tablet means conversion 100. If selling strips, stock unit strip and conversion is strips per box.</li>
@@ -959,7 +1071,7 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
                   <li><strong>Creams or ointments:</strong> For whole tubes, use tube as stock unit and enter tubes per box. For dispensing by gram, use g as stock unit and enter grams per tube; prices must be per gram.</li>
                   <li><strong>Medical supplies:</strong> Use piece or pair for items sold individually and enter the count in a box/carton. For a sealed pack sold whole, use pack as the stock unit and conversion 1 if bought by the pack.</li>
                 </ul>
-              </details>
+              </details>}
               <div className="procurement-field"><label htmlFor="procurement-medicine-price">Selling price per {medicineForm.inventoryUnit || 'unit'} (₹)</label><input id="procurement-medicine-price" required type="number" min="0.01" step="0.01" value={medicineForm.price} onChange={(event) => setMedicineForm({ ...medicineForm, price: event.target.value })} /></div>
               <div className="procurement-field"><label htmlFor="procurement-medicine-mrp">MRP per {medicineForm.inventoryUnit || 'unit'} (₹)</label><input id="procurement-medicine-mrp" required type="number" min="0.01" step="0.01" value={medicineForm.mrp} onChange={(event) => setMedicineForm({ ...medicineForm, mrp: event.target.value })} /></div>
             </div>
@@ -1018,12 +1130,21 @@ const ProcurementModal = ({ modal, suppliers, selectedSupplierId, saving, retail
     <Modal title="Record supplier invoice" onClose={onClose}>
       <form onSubmit={submitInvoice}>
         <div className="procurement-form-grid">
-          <div className="procurement-field"><label>Internal invoice reference (auto-generated)</label><input required maxLength={120} value={invoiceForm.invoiceNumber} readOnly /></div>
-          <div className="procurement-field"><label>Invoice amount</label><input required min="0.01" step="0.01" type="number" value={invoiceForm.invoiceAmount} onChange={(e) => setInvoiceForm({ ...invoiceForm, invoiceAmount: e.target.value })} /></div>
+          <div className="procurement-field">
+            <label>Internal invoice reference (auto-generated)</label>
+            <input required maxLength={120} value={invoiceForm.invoiceNumber} readOnly />
+            {supplierInvoiceNumberLoading && <small role="status">Getting invoice reference…</small>}
+            {supplierInvoiceNumberError && <small className="procurement-error" role="alert">{supplierInvoiceNumberError}</small>}
+          </div>
+          <div className="procurement-field">
+            <label>Invoice amount</label>
+            <input required={!retail} min="0.01" step="0.01" type="number" value={invoiceForm.invoiceAmount} onChange={(e) => setInvoiceForm({ ...invoiceForm, invoiceAmount: e.target.value })} />
+            {retail && <small>Prefilled from received items. Clear it to let the server calculate the amount.</small>}
+          </div>
           <div className="procurement-field"><label>Invoice date</label><input required type="date" value={invoiceForm.invoiceDate} onChange={(e) => setInvoiceForm({ ...invoiceForm, invoiceDate: e.target.value })} /></div>
           <div className="procurement-field"><label>Due date</label><input type="date" min={invoiceForm.invoiceDate} value={invoiceForm.dueDate} onChange={(e) => setInvoiceForm({ ...invoiceForm, dueDate: e.target.value })} /></div>
         </div>
-        <div className="procurement-modal-actions"><button type="button" className="procurement-button" onClick={onClose}>Cancel</button><button type="submit" className="procurement-button primary" disabled={saving}>Record invoice</button></div>
+        <div className="procurement-modal-actions"><button type="button" className="procurement-button" onClick={onClose}>Cancel</button><button type="submit" className="procurement-button primary" disabled={saving || (retail && (supplierInvoiceNumberLoading || supplierInvoiceNumberError || !invoiceForm.invoiceNumber))}>Record invoice</button></div>
       </form>
     </Modal>
   );
